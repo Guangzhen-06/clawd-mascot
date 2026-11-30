@@ -5,8 +5,8 @@ Claude Code's pixel mascot, living in a strip just above the prompt box:
 - **Idle:** its own idle animation (it turns, winks, sets down a laptop and types).
 - **While Claude works:** green Matrix rain behind it, red lightning from above with an ERROR glitch on each strike, and the mascot typing with glowing eyes.
 - **Usage:** a 5-hour usage bar and a weekly usage bar (the weekly one folds away in a narrow window).
-- **Usage details:** the ▴ button opens a box with your 5-hour and weekly usage (and when they reset) and a pie chart of what fills the context window.
-- **Hide / show:** the `hide` button tucks the mascot away; only its head stays, peeking over the chat box. Click it (or type `/mascot`) to bring it back.
+- **Usage details:** the pixel ^ button opens a box with your 5-hour and weekly usage (and when they reset) and a pie chart of what fills the context window.
+- **Hide / show:** click the pixel door and the mascot walks out through it, leaving only its head peeking over the chat box. Click the head (or type `/mascot`) to bring it back.
 
 ## Install
 

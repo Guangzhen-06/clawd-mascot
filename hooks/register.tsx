@@ -15,6 +15,7 @@ const limits = atom({ plugin: 'clawd-mascot', key: 'plan' } as const, {
   isStale: false,
 })
 const isOpen = atom({ plugin: 'clawd-mascot', key: 'isOpen' } as const, false)
+const isLeaving = atom({ plugin: 'clawd-mascot', key: 'isLeaving' } as const, false)
 const detail = atom({ plugin: 'clawd-mascot', key: 'detail' } as const, null as ContextDetail | null)
 
 type ContextDetail = { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] }
@@ -355,6 +356,103 @@ function peekSvg(): string {
 }
 
 const PEEK_SVG = peekSvg()
+
+// ------------------------------------------------------------ pixel buttons
+// The buttons are pixel art too, clicked through an invisible Client layer.
+const ICON = '#d6d4cc'
+const ICON_DARK = '#5f5e5a'
+const BTN_W = 30
+const BTN_H = IH
+
+function pixels(rows: string[], px: number, x0: number, y0: number, colours: Record<string, string>): string {
+  let out = ''
+  rows.forEach((row, y) =>
+    row.split('').forEach((c, x) => {
+      const fill = colours[c]
+      if (fill) out += `<rect x="${x0 + x * px}" y="${y0 + y * px}" width="${px}" height="${px}" fill="${fill}"/>`
+    }),
+  )
+  return out
+}
+
+// Expand: a pixel peak, pointing down while the box is open.
+function chevronSvg(isDown: boolean): string {
+  const up = ['..X..', '.X.X.', 'X...X']
+  const rows = isDown ? [...up].reverse() : up
+  const px = 4
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
+    pixels(rows, px, (BTN_W - 5 * px) / 2, (BTN_H - 3 * px) / 2, { X: ICON }) +
+    `</svg>`
+  )
+}
+
+// Hide: a pixel door, a little ajar (its thick dark edge), with a knob.
+const DOOR = [
+  'LLLLLLLLLDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.....K.LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'L.......LDD',
+  'LLLLLLLLLD.',
+]
+const DOOR_OPEN = DOOR.map(row => row.slice(0, 9).replace(/\./g, 'I').replace('K', 'I') + row.slice(9).replace(/D/g, '.'))
+
+function doorSvg(): string {
+  const px = 2
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
+    pixels(DOOR, px, (BTN_W - 11 * px) / 2, (BTN_H - 13 * px) / 2, { L: ICON, D: ICON_DARK, K: ICON }) +
+    `</svg>`
+  )
+}
+
+// The mascot walking out: it strolls up to the door, the door opens, it steps
+// through into the dark and the door closes behind it. Plays once (SMIL).
+const LEAVE_W = 120
+const LEAVE_MS = 1900
+
+function leavingSvg(): string {
+  const px = 3
+  const doorX = LEAVE_W - 11 * 2 - 4
+  const doorY = (IH - 13 * 2) / 2
+  const inside = doorX + 2 // the doorway's left edge: the mascot vanishes past it
+  const walkerY = doorY + 13 * 2 - 7 * px
+  const step = (legs: string) =>
+    pixels(['....XXXXXXX', '....XEXXXEX', '..XXXXXXXXXXX', '....XXXXXXX', '....XXXXXXX', legs, legs], px, 0, 0, { X: BODY, E: '#1b1b1b' })
+  const legsA = '....X.X.X.X'
+  const legsB = '.....X.X.X.X'
+  const s = (ms: number) => `${(ms / 1000).toFixed(2)}s`
+  const doorClosed = pixels(DOOR, 2, doorX, doorY, { L: ICON, D: ICON_DARK, K: ICON })
+  const doorOpen = pixels(DOOR_OPEN, 2, doorX, doorY, { L: ICON, I: '#0d0d0c' })
+  const vis = (on: number, off: number) =>
+    `<set attributeName="visibility" to="visible" begin="${s(on)}" fill="freeze"/>` +
+    (off < LEAVE_MS ? `<set attributeName="visibility" to="hidden" begin="${s(off)}" fill="freeze"/>` : '')
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${LEAVE_W} ${IH}" width="${LEAVE_W}" height="${IH}" shape-rendering="crispEdges">` +
+    `<defs><clipPath id="doorway"><rect x="0" y="0" width="${inside + 18}" height="${IH}"/></clipPath></defs>` +
+    // the door: closed, then open while it walks through, then closed again
+    `<g>${doorClosed}<set attributeName="visibility" to="hidden" begin="0.25s" fill="freeze"/><set attributeName="visibility" to="visible" begin="${s(LEAVE_MS - 350)}" fill="freeze"/></g>` +
+    `<g visibility="hidden">${doorOpen}${vis(250, LEAVE_MS - 350)}</g>` +
+    // the walker, clipped by the doorway so it disappears into it
+    `<g clip-path="url(#doorway)"><g transform="translate(-34 ${walkerY})">` +
+    `<animateTransform attributeName="transform" type="translate" values="-34 ${walkerY};${doorX - 10} ${walkerY};${doorX + 22} ${walkerY}" keyTimes="0;0.62;1" dur="${s(LEAVE_MS - 400)}" fill="freeze"/>` +
+    `<g>${step(legsA)}<animate attributeName="visibility" values="visible;hidden" dur="0.24s" calcMode="discrete" repeatCount="indefinite"/></g>` +
+    `<g visibility="hidden">${step(legsB)}<animate attributeName="visibility" values="hidden;visible" dur="0.24s" calcMode="discrete" repeatCount="indefinite"/></g>` +
+    `</g></g>` +
+    `</svg>`
+  )
+}
+
+const LEAVING_SVG = leavingSvg()
+const BLANK_MASCOT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"></svg>`
 
 // ------------------------------------------------------------- expanded box
 const PANEL_H = 150 // short enough that the panels and the usual row fit the band
@@ -741,9 +839,27 @@ export const register: Register = on => {
   // A click on the peeking mascot (its invisible Client layer) shows it again.
   on('ui.message', async ($, e, next) => {
     const data = e.data as { click?: unknown } | null
-    if (e.element === 'peek-click' && data && data.click === true) {
+    if (!data || data.click !== true) {
+      return next(e)
+    }
+    if (e.element === 'peek-click') {
+      // the peeking mascot: bring it back
       await update($, isHidden, () => false)
       await $.store.set('isHidden', false)
+    } else if (e.element === 'more-click') {
+      // the pixel chevron: open or close the usage box
+      const willOpen = !(await read($, isOpen))
+      await update($, isOpen, () => willOpen)
+      if (willOpen) await refreshDetail($)
+    } else if (e.element === 'door-click' && !(await read($, isLeaving))) {
+      // the door: the mascot walks out, then only its peeking head is left
+      await update($, isOpen, () => false)
+      await update($, isLeaving, () => true)
+      $.clock.after(LEAVE_MS, () => {
+        void update($, isLeaving, () => false)
+        void update($, isHidden, () => true)
+        void $.store.set('isHidden', true)
+      })
     }
 
     return next(e)
@@ -764,9 +880,10 @@ export const register: Register = on => {
 
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
-    const Svg = 'Svg' in els ? els.Svg : undefined
+    const Svg = e.surface !== 'terminal' && 'Svg' in els ? els.Svg : undefined // the terminal draws text art
     const Client = 'Client' in els ? els.Client : undefined
     const open = await read($, isOpen)
+    const leaving = await read($, isLeaving)
     const hidden = await read($, isHidden)
     const coding = e.props.isWorking || (await read($, isCoding))
     const f = await read($, frame)
@@ -782,11 +899,17 @@ export const register: Register = on => {
             ...(lim.week !== null && columns >= WEEKLY_COLUMNS ? [{ label: 'weekly', percent: lim.week }] : []),
           ]
 
-    const toggleOpen = async () => {
-      const willOpen = !open
-      await update($, isOpen, () => willOpen)
-      if (willOpen) await refreshDetail($)
-    }
+    const clickable = (key: string, source: string, alt: string, picW: number, picH: number) =>
+      Svg ? (
+        <Box key={`${key}-box`} position="relative">
+          <Svg source={source} isInteractive alt={alt} width={picW} height={picH} />
+          {Client ? (
+            <Box position="absolute" top={0} left={0} width="100%" height="100%">
+              <Client key={key} module="./clicker.tsx" width="100%" height="100%" />
+            </Box>
+          ) : null}
+        </Box>
+      ) : null
 
     const setHidden = async (value: boolean) => {
       await update($, isHidden, () => value)
@@ -823,11 +946,13 @@ export const register: Register = on => {
           {Svg ? (
             <Box key="mascot-hit" position="relative">
               <Svg
-                source={svg(f, coding)}
+                source={leaving ? BLANK_MASCOT : svg(f, coding)}
                 alt={
-                  coding
-                    ? 'Claude Code mascot coding, wreathed in red neon flames and lightning'
-                    : 'Claude Code mascot, idle'
+                  leaving
+                    ? 'The mascot has walked to the door'
+                    : coding
+                      ? 'Claude Code mascot coding, wreathed in red neon flames and lightning'
+                      : 'Claude Code mascot, idle'
                 }
                 width={W}
                 height={H}
@@ -852,9 +977,7 @@ export const register: Register = on => {
             : null}
         </Box>
         <Box flexDirection="row" alignItems="center" gap={1}>
-          {Svg ? (
-            <Button key="details" label={open ? '▾' : '▴'} onPress={() => toggleOpen()} />
-          ) : null}
+          {clickable('more-click', chevronSvg(open), open ? 'Close usage details' : 'Open usage details', BTN_W, BTN_H)}
           {Svg ? (
             <Svg
               source={status(coding)}
@@ -864,7 +987,11 @@ export const register: Register = on => {
               height={IH}
             />
           ) : null}
-          <Button key="hide" label="hide" onPress={() => setHidden(true)} />
+          {Svg
+            ? leaving
+              ? <Svg key="leaving" source={LEAVING_SVG} isInteractive alt="The mascot walks out through the door" width={LEAVE_W} height={IH} />
+              : clickable('door-click', doorSvg(), 'Door: send the mascot out', BTN_W, BTN_H)
+            : <Button key="hide" label="hide" onPress={() => setHidden(true)} />}
         </Box>
       </Box>
     )

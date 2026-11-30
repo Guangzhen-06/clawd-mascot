@@ -5,6 +5,7 @@ declare module 'claude-code' {
       isCoding: boolean
       frame: number
       isOpen: boolean
+      isLeaving: boolean
       plan: {
         five: number | null
         week: number | null

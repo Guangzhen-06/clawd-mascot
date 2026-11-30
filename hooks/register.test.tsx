@@ -14,8 +14,15 @@ const band = (surface: 'desktop' | 'terminal', isWorking: boolean) =>
     },
   }) as const
 
-test('desktop draws the mascot and a working toggle', async ($, on) => {
+type Clicks = {
+  pointer: (e: { type: 'up'; x: number; y: number; button: 'left'; in?: string }) => Promise<void>
+}
+const altsOf = async (ui: { findAll: (q: { type: 'Svg' }) => Promise<unknown[]> }) =>
+  (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
+
+test('the door walks the mascot out, and the peeking head brings it back', async ($, on) => {
   mock.store(on)
+  const clock = mock.clock(on, { now: 0 })
   const idle = await $.ui.mount(band('desktop', false) as never)
   const idleSvg = await idle.find({ type: 'Svg' })
   expect(idleSvg).toBeDefined()
@@ -23,14 +30,17 @@ test('desktop draws the mascot and a working toggle', async ($, on) => {
 
   const busy = await $.ui.mount(band('desktop', true) as never)
   expect(await busy.find({ type: 'Svg' })).toBeDefined()
-  await busy.press({ key: 'hide' })
-  // hidden: only the small peeking mascot is left, no buttons
-  const peek = (await busy.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
-  expect(peek).toEqual(['Mascot peeking over the chat box (click to show it)'])
-  expect(await busy.find({ type: 'Button' })).toBeUndefined()
-  // clicking it brings the mascot back
-  await (busy as unknown as { pointer: (e: { type: 'up'; x: number; y: number; button: 'left' }) => Promise<void> }).pointer({ type: 'up', x: 1, y: 0, button: 'left' })
-  expect(await busy.find({ key: 'hide' })).toBeDefined()
+  expect(await busy.find({ type: 'Button' })).toBeUndefined() // pixel pictures, not buttons
+  const clicks = busy as unknown as Clicks
+  // the door: the mascot walks out through it...
+  await clicks.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'door-click' })
+  expect(await altsOf(busy)).toContain('The mascot walks out through the door')
+  // ...and once the walk is over only its peeking head is left
+  await clock.advance(2500)
+  expect(await altsOf(busy)).toEqual(['Mascot peeking over the chat box (click to show it)'])
+  // clicking the head brings the mascot back, door and all
+  await clicks.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'peek-click' })
+  expect(await altsOf(busy)).toContain('Door: send the mascot out')
   await busy.unmount()
 })
 
@@ -71,7 +81,7 @@ test('weekly bar folds first, then all usage, as the band narrows', async ($, on
   await narrow.unmount()
 })
 
-test('the usage button opens the box, and again closes it', async ($, on) => {
+test('the pixel chevron opens the usage box, and again closes it', async ($, on) => {
   mock.store(on)
   mock.clock(on, { now: Date.parse('2026-11-30T12:00:00Z') })
   on('session.measure', (_, e) => ({ changed: e.changed }))
@@ -85,7 +95,7 @@ test('the usage button opens the box, and again closes it', async ($, on) => {
   })
   const wide = { ...band('desktop', false), props: { ...band('desktop', false).props, bodyColumns: 120 } } as never
   type Drawing = {
-    press: (q: { key: string }) => Promise<void>
+    pointer: Clicks['pointer']
     findAll: (q: { type: 'Svg' }) => Promise<unknown[]>
     unmount: () => Promise<void>
   }
@@ -94,12 +104,12 @@ test('the usage button opens the box, and again closes it', async ($, on) => {
     (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
 
   expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
-  await ui.press({ key: 'details' })
+  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'more-click' })
   const opened = await alts()
   expect(opened.some(a => a.startsWith('Plan usage: 5-hour 13 percent, weekly 33 percent'))).toBe(true)
   expect(opened.some(a => a.startsWith('Context usage'))).toBe(true)
 
-  await ui.press({ key: 'details' })
+  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'more-click' })
   expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
   await ui.unmount()
 })
