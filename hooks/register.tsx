@@ -1,0 +1,604 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
+
+import { IDLE_H, IDLE_LEN, IDLE_RECTS, IDLE_STARTS, IDLE_W } from './idleFrames'
+
+const isHidden = atom({ plugin: 'clawd-mascot', key: 'isHidden' } as const, false)
+const isCoding = atom({ plugin: 'clawd-mascot', key: 'isCoding' } as const, false)
+const frame = atom({ plugin: 'clawd-mascot', key: 'frame' } as const, 0)
+const limits = atom({ plugin: 'clawd-mascot', key: 'limits' } as const, {
+  five: null as number | null,
+  week: null as number | null,
+  context: null as number | null,
+})
+
+// ---------------------------------------------------------------- geometry
+// One canvas size for idle and coding, so the band never changes height.
+const PX = 4
+const W = 120
+const H = 44
+const COLS = 15 // pixel columns of the sprite grid
+const ROWS = 10 // pixel rows: 3 of headroom, then the 7 of the mascot
+const GX = (W - COLS * PX) / 2
+const GY = H - ROWS * PX
+const OY = GY + 3 * PX // top edge of the standing mascot
+const CX = W / 2 // the mascot's middle
+const IH = H
+const TICK_MS = 90
+
+const COLORS: Record<string, string> = {
+  X: '#E8704F', // body
+  D: '#C25A3F', // shaded side
+  E: '#1b1b1b', // eye
+  G: '#8d8d8d', // the grey rod
+}
+const BODY = COLORS.X ?? '#E8704F'
+
+// Cheap deterministic noise in [0, 1), so every frame flickers differently.
+const rnd = (n: number): number => {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453
+  return s - Math.floor(s)
+}
+
+const n1 = (v: number) => v.toFixed(1)
+
+const rect = (
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string,
+  extra = '',
+) =>
+  `<rect x="${n1(x)}" y="${n1(y)}" width="${n1(w)}" height="${n1(h)}" fill="${fill}" ${extra}/>`
+
+// ------------------------------------------------------------------ poses
+// Each pose is ROWS strings of COLS pixels: X body, D shade, E eye, w wink,
+// G the grey rod, . empty. Copied from Claude Code's own idle animation.
+type Pose = string[]
+
+const pose = (rows: Record<number, string>): Pose =>
+  Array.from({ length: ROWS }, (_, r) => (rows[r] ?? '').padEnd(COLS, '.').slice(0, COLS))
+
+const FRONT = pose({
+  3: '....XXXXXXX',
+  4: '....XEXXXEX',
+  5: '..XXXXXXXXXXX',
+  6: '....XXXXXXX',
+  7: '....XXXXXXX',
+  8: '....X.X.X.X',
+  9: '....X.X.X.X',
+})
+function drawPose(rows: Pose, dx = 0, dy = 0): string {
+  let out = ''
+  rows.forEach((row, r) => {
+    for (let c = 0; c < COLS; c++) {
+      const ch = row[c] ?? '.'
+      if (ch === '.') continue
+      const x = GX + c * PX + dx
+      const y = GY + r * PX + dy
+      if (ch === 'w') out += rect(x, y + PX * 0.35, PX, PX * 0.3, COLORS.E ?? '#000')
+      else out += rect(x, y, PX, PX, COLORS[ch] ?? BODY)
+    }
+  })
+  return out
+}
+
+const put = (cells: string[][], x: number, y: number, c: string) => {
+  const row = cells[y]
+  if (row) row[x] = c
+}
+
+// ------------------------------------------------------------ idle animation
+// A recording of Claude Code's own idle animation, drawn once as one picture that
+// animates itself (SMIL): every keyframe is a group shown for exactly its own
+// time. Nothing is redrawn while idle, so it cannot flicker or lag.
+const VF_MS = 1000 / 30
+const REST_MS = 3000
+const LOOP_S = (IDLE_LEN * VF_MS + REST_MS) / 1000
+const IDLE_COLORS = ['', '#E8704F', '#C25A3F', '#8d8d8d', '#1b1b1b']
+
+function keyframeShape(rects: number[]): string {
+  const byColour: Record<number, string> = {}
+  for (let i = 0; i + 4 < rects.length; i += 5) {
+    const [x = 0, y = 0, w = 0, h = 0, c = 1] = rects.slice(i, i + 5)
+    byColour[c] = (byColour[c] ?? '') + `M${x} ${y}h${w}v${h}h${-w}z`
+  }
+  return [1, 2, 3, 4]
+    .map(c => (byColour[c] ? `<path d="${byColour[c]}" fill="${IDLE_COLORS[c]}"/>` : ''))
+    .join('')
+}
+
+function idleSvg(): string {
+  const ox = Math.round((W - IDLE_W) / 2)
+  const oy = H - IDLE_H
+  const total = LOOP_S * 1000
+  const last = IDLE_STARTS.length - 1
+  let groups = ''
+  IDLE_STARTS.forEach((start, k) => {
+    const t0 = (start * VF_MS) / total
+    const t1 = k === last ? 1 : ((IDLE_STARTS[k + 1] ?? 0) * VF_MS) / total
+    const shown = k === 0 ? 'visible' : 'hidden'
+    // hidden before it, shown for its own time, hidden after (the last stays for the rest)
+    const times =
+      k === 0
+        ? `0;${t1.toFixed(5)};1`
+        : k === last
+          ? `0;${t0.toFixed(5)};1`
+          : `0;${t0.toFixed(5)};${t1.toFixed(5)};1`
+    const values =
+      k === 0
+        ? 'visible;hidden;hidden'
+        : k === last
+          ? 'hidden;visible;visible'
+          : 'hidden;visible;hidden;hidden'
+    groups +=
+      `<g visibility="${shown}"><animate attributeName="visibility" calcMode="discrete" values="${values}" keyTimes="${times}" dur="${LOOP_S.toFixed(3)}s" repeatCount="indefinite"/>` +
+      `${keyframeShape(IDLE_RECTS[k] ?? [])}</g>`
+  })
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" shape-rendering="crispEdges">` +
+    `<g transform="translate(${ox} ${oy})">${groups}</g></svg>`
+  )
+}
+
+const IDLE_SVG = idleSvg()
+
+// Coding: the hands type, the legs scuttle and the eyes blaze and scan.
+function codingSprite(f: number, power: boolean): string {
+  const cells = FRONT.map(r => r.replace(/E/g, 'X').split(''))
+  const leftUp = f % 2 === 0
+  put(cells, 2, 5, '.')
+  put(cells, 12, 5, '.')
+  put(cells, 2, leftUp ? 4 : 6, 'X')
+  put(cells, 12, leftUp ? 6 : 4, 'X')
+  cells[9] = '...............'.split('')
+  for (const c of f % 2 === 0 ? [4, 8] : [6, 10]) put(cells, c, 9, 'X')
+
+  const look = [0, 1, 1, 0, -1, -1][Math.floor(f / 3) % 6] ?? 0
+  const blink = !power && f % 14 === 13
+  let out = drawPose(cells.map(r => r.join('')))
+  for (const c of [5, 9]) {
+    const x = GX + (c + look) * PX
+    const y = GY + 4 * PX
+    if (blink) {
+      out += rect(x, y + PX * 0.6, PX, PX * 0.35, COLORS.E ?? '#000')
+    } else {
+      out += rect(x - 1, y - 1, PX + 2, PX + 2, '#ff2a44', 'opacity="0.55"')
+      out += rect(x, y, PX, PX, power ? '#ffffff' : '#ffd6dc')
+    }
+  }
+  return out
+}
+
+// ----------------------------------------------------------------- effects
+// A forked lightning bolt from the top of the picture to the mascot's head.
+function bolt(seed: number, x0: number, x1: number, y1: number): string {
+  const n = 5
+  const pts: [number, number][] = []
+  for (let j = 0; j <= n; j++) {
+    const t = j / n
+    const wobble = j === 0 || j === n ? 0 : (rnd(seed + j * 3.1) - 0.5) * 12 * (1 - t * 0.35)
+    pts.push([x0 + (x1 - x0) * t + wobble, t * y1])
+  }
+  const line = (p: [number, number][]) => p.map(([x, y]) => `${n1(x)},${n1(y)}`).join(' ')
+  const branches: [number, number][][] = []
+  for (const j of [2, 3]) {
+    const p = pts[j]
+    if (!p) continue
+    const dir = rnd(seed + j * 9.7) > 0.5 ? 1 : -1
+    const b: [number, number][] = [p]
+    for (let k = 1; k <= 2; k++) {
+      const prev = b[k - 1] ?? p
+      b.push([prev[0] + dir * (3 + rnd(seed + j + k) * 5), prev[1] + 3 + rnd(seed + j * k) * 3])
+    }
+    branches.push(b)
+  }
+  const all = [pts, ...branches]
+  const stroke = (color: string, width: number, opacity: number) =>
+    all
+      .map(
+        p =>
+          `<polyline points="${line(p)}" fill="none" stroke="${color}" stroke-width="${width}" stroke-opacity="${opacity}" stroke-linejoin="miter" stroke-linecap="round"/>`,
+      )
+      .join('')
+  return stroke('#ff1744', 5, 0.4) + stroke('#ff7b8f', 2.4, 0.95) + stroke('#ffffff', 1, 1)
+}
+
+// Digital rain behind everything. Calm green while Claude works; when lightning
+// strikes it glitches: the glyphs turn red, jump sideways and an ERROR flashes.
+const GLYPHS = '01234567890ABCDEFZ:=+*#%$ｱｲｳｴｵｶｷｸｹｺｻｼｽ'
+const RAIN_COLS = 17
+const STEP = 7
+
+function matrix(f: number, power: boolean): string {
+  let out = ''
+  for (let c = 0; c < RAIN_COLS; c++) {
+    const speed = 0.9 + rnd(c * 5.3) * 1.4
+    const length = 3 + Math.floor(rnd(c * 2.1) * 3)
+    const span = H + length * STEP
+    const head = (f * speed * 1.8 + rnd(c * 9.7) * span) % span
+    const edge = 1 - (Math.abs(c + 0.5 - RAIN_COLS / 2) / (RAIN_COLS / 2)) * 0.55
+    const glitchX = power && rnd(f * 3 + c) > 0.55 ? (rnd(f + c * 7) - 0.5) * 12 : 0
+    for (let k = 0; k < length; k++) {
+      const y = head - k * STEP
+      if (y < -STEP || y > H + STEP) continue
+      const ch = GLYPHS[Math.floor(rnd(c * 31 + k * 7 + Math.floor(f / 2)) * GLYPHS.length)] ?? '0'
+      const fade = (1 - k / length) * edge
+      const isHead = k === 0
+      const fill = power ? (isHead ? '#ffd0d6' : '#ff2a44') : isHead ? '#d8ffe6' : '#19ff6a'
+      const opacity = (isHead ? 1 : 0.9 * fade) * (power ? 1.3 : 1)
+      out += `<text x="${n1(c * STEP + STEP / 2 + glitchX)}" y="${n1(y)}" font-family="monospace" font-size="7" text-anchor="middle" fill="${fill}" opacity="${Math.min(1, opacity).toFixed(2)}">${ch}</text>`
+    }
+  }
+  if (power) {
+    for (let i = 0; i < 3; i++) {
+      const y = rnd(f * 11 + i) * H
+      out += rect(0, y, W, 1 + rnd(f + i * 3), '#ff2a44', `opacity="${(0.25 + rnd(f * 2 + i) * 0.35).toFixed(2)}"`)
+    }
+  }
+  return out
+}
+
+function errorBanner(f: number): string {
+  const dx = (rnd(f * 17) - 0.5) * 5
+  const common = `font-family="monospace" font-weight="bold" font-size="9" text-anchor="middle" x="${n1(CX + dx)}" y="10"`
+  return (
+    `<text ${common} fill="#00e0ff" opacity="0.55" transform="translate(-1 0)">ERROR</text>` +
+    `<text ${common} fill="#ff2a44" opacity="0.95">ERROR</text>`
+  )
+}
+
+// ------------------------------------------------------------------- usage
+type Usage = { label: string; percent: number }
+type Limits = { five: number | null; week: number | null; context: number | null }
+
+// The figures the bars show: the 5-hour and weekly plan windows the account
+// reports, and how full the context window is (shown when there is no 5-hour one).
+function limitsOf(u: {
+  context: { percent?: number }
+  rateLimits: { kind: string; percentUsed: number }[]
+}): Limits {
+  return {
+    five: u.rateLimits.find(l => l.kind === 'five_hour')?.percentUsed ?? null,
+    week: u.rateLimits.find(l => l.kind === 'seven_day')?.percentUsed ?? null,
+    context: u.context.percent ?? null,
+  }
+}
+
+const BW = 130
+// The bars give way before they would overlap the status (widths in code-font
+// columns, about 8px each): the mascot, one bar, the status and the button need
+// about 590px (~74 columns); a second bar another ~150px (~92 columns).
+const USAGE_COLUMNS = 74
+const WEEKLY_COLUMNS = 92
+
+// A thin orange usage bar with a label above it; a highlight slides along the fill.
+function usageBar(u: Usage): string {
+  const pct = Math.max(0, Math.min(100, u.percent))
+  const fw = pct > 0 ? Math.max(5, (BW * pct) / 100) : 0
+  const hot = pct >= 85
+  const a = hot ? '#e8590c' : '#d97757'
+  const b = hot ? '#ff8a24' : '#ff9d6a'
+  const ty = IH / 2 + 1 // top of the track
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BW} ${IH}" width="${BW}" height="${IH}">` +
+    `<defs><linearGradient id="uf" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>` +
+    `<clipPath id="uc"><rect x="0" y="${ty}" width="${n1(fw)}" height="6" rx="3"/></clipPath></defs>` +
+    `<text x="0" y="${ty - 6}" font-family="monospace" font-size="9" fill="#a8a6a0">${u.label} ${Math.round(pct)}%</text>` +
+    `<rect x="0.5" y="${ty + 0.5}" width="${BW - 1}" height="5" rx="2.5" fill="#333331" stroke="#4a4a47" stroke-width="0.8"/>` +
+    (fw > 0
+      ? `<rect x="0" y="${ty}" width="${n1(fw)}" height="6" rx="3" fill="url(#uf)"/>` +
+        `<rect x="-14" y="${ty}" width="14" height="6" fill="#ffffff" opacity="0.28" clip-path="url(#uc)"><animate attributeName="x" values="-14;${n1(fw)}" dur="2.4s" repeatCount="indefinite"/></rect>`
+      : '') +
+    `</svg>`
+  )
+}
+
+// ------------------------------------------------------------------ status
+const LINES_IDLE = [
+  "Hi! Let's build something.",
+  'Hey, what are we making?',
+  'Ready when you are.',
+  "Got an idea? Let's code it.",
+  'What shall we build next?',
+]
+const LINES_CODE = [
+  'Building something cool...',
+  'Writing the code...',
+  'Squashing bugs...',
+  'Almost there, hang tight...',
+  'Making it work...',
+]
+const SW = 220
+const CHAR_W = 6.4 // each character's advance, pinned with textLength
+const TEXT_X = 30
+
+// One line typed out letter by letter, held, then erased, inside its own slot of
+// the loop: a clip that grows a character at a time, and a cursor riding its edge.
+function typedLine(line: string, k: number, slot: [number, number], total: number, coding: boolean, cy: number, accent: string): string {
+  const typeS = coding ? 0.045 : 0.07
+  const delS = 0.03
+  const holdS = coding ? 1.1 : 1.8
+  const n = line.length
+  const [s0, s1] = slot
+  const times: number[] = [0]
+  const widths: number[] = [0]
+  const push = (t: number, w: number) => {
+    if (t > (times[times.length - 1] ?? 0) + 1e-6 && t < total) {
+      times.push(t)
+      widths.push(w)
+    }
+  }
+  push(s0, 0)
+  for (let i = 1; i <= n; i++) push(s0 + i * typeS, i * CHAR_W)
+  const erase = s0 + n * typeS + holdS
+  for (let j = 1; j <= n; j++) push(erase + j * delS, (n - j) * CHAR_W)
+  times.push(total)
+  widths.push(0)
+  const kt = times.map(t => (t / total).toFixed(5)).join(';')
+  const wv = widths.map(w => n1(w)).join(';')
+  const xv = widths.map(w => n1(TEXT_X + w + 1)).join(';')
+  const on = (t: number) => t >= s0 && t < s1
+  const visTimes = [0, s0, s1].filter((t, i, a) => i === 0 || (t > (a[i - 1] ?? 0) && t < total))
+  const vis = `<animate attributeName="visibility" calcMode="discrete" values="${visTimes.map(t => (on(t) ? 'visible' : 'hidden')).join(';')}" keyTimes="${visTimes.map(t => (t / total).toFixed(5)).join(';')}" dur="${total}s" repeatCount="indefinite"/>`
+  return (
+    `<clipPath id="tc${coding ? "c" : "i"}${k}"><rect x="${TEXT_X}" y="0" width="0" height="${IH}">` +
+    `<animate attributeName="width" calcMode="discrete" values="${wv}" keyTimes="${kt}" dur="${total}s" repeatCount="indefinite"/></rect></clipPath>` +
+    `<g visibility="${on(0) ? 'visible' : 'hidden'}">${vis}` +
+    `<text x="${TEXT_X}" y="${n1(cy + 4)}" font-family="monospace" font-size="11" fill="${accent}" textLength="${n1(n * CHAR_W)}" lengthAdjust="spacingAndGlyphs" clip-path="url(#tc${coding ? "c" : "i"}${k})">${line}</text>` +
+    `<rect x="${TEXT_X + 1}" y="${n1(cy - 6)}" width="1.6" height="12" fill="${accent}">` +
+    `<animate attributeName="x" calcMode="discrete" values="${xv}" keyTimes="${kt}" dur="${total}s" repeatCount="indefinite"/>` +
+    `<animate attributeName="opacity" calcMode="discrete" values="1;0" keyTimes="0;0.5" dur="0.9s" repeatCount="indefinite"/></rect>` +
+    `</g>`
+  )
+}
+
+// The right-hand status: a breathing, turning asterisk like Claude Code's
+// spinner and a greeting typed out with a blinking cursor. Orange when idle,
+// red neon when coding. It animates itself (SMIL): drawn once, never flickers.
+function status(coding: boolean): string {
+  const accent = coding ? '#ff2a44' : '#d97757'
+  const lines = coding ? LINES_CODE : LINES_IDLE
+  const typeS = coding ? 0.045 : 0.07
+  const slotS = (line: string) => line.length * (typeS + 0.03) + (coding ? 1.1 : 1.8) + 0.5
+  const slots: [number, number][] = []
+  let at = 0
+  for (const line of lines) {
+    slots.push([at, at + slotS(line)])
+    at += slotS(line)
+  }
+  const total = at
+  const cy = IH / 2
+  let spokes = ''
+  for (let i = 0; i < 6; i++) {
+    const a = (i * 60 * Math.PI) / 180
+    spokes += `<line x1="0" y1="0" x2="${n1(6.5 * Math.cos(a))}" y2="${n1(6.5 * Math.sin(a))}" stroke="${accent}" stroke-width="2.4" stroke-linecap="round"/>`
+  }
+  const spinner =
+    `<g transform="translate(14 ${cy})"><g>` +
+    `<animateTransform attributeName="transform" type="scale" values="0.8;1.3;0.8" dur="${coding ? 0.7 : 2.4}s" repeatCount="indefinite"/>` +
+    `<g><animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="${coding ? 0.9 : 4.5}s" repeatCount="indefinite"/>${spokes}</g></g></g>`
+  const typed = lines.map((line, k) => typedLine(line, k, slots[k] ?? [0, total], total, coding, cy, accent)).join('')
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SW} ${IH}" width="${SW}" height="${IH}">` +
+    spinner +
+    typed +
+    `</svg>`
+  )
+}
+
+// ------------------------------------------------------------------ the picture
+function svg(f: number, coding: boolean): string {
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
+
+  if (!coding) {
+    return IDLE_SVG
+  }
+
+  const defs =
+    `<defs>` +
+    `<radialGradient id="fl"><stop offset="0" stop-color="#ffe0e5" stop-opacity="0.9"/><stop offset="0.5" stop-color="#ff6b82" stop-opacity="0.35"/><stop offset="1" stop-color="#ff6b82" stop-opacity="0"/></radialGradient>` +
+    `</defs>`
+
+  // Strikes come in two uneven rhythms so they never feel looped.
+  const aOn = f % 11 < 3
+  const bOn = (f + 5) % 17 < 2
+  const power = aOn || bOn
+  let bolts = ''
+  if (aOn) {
+    const x0 = CX - 22 + ((Math.floor(f / 11) * 19) % 44)
+    bolts += bolt(f * 7 + 1, x0, CX + (rnd(f) - 0.5) * 10, OY + 2)
+  }
+  if (bOn) {
+    const x0 = CX + (Math.floor(f / 17) % 2 ? 26 : -26)
+    bolts += bolt(f * 5 + 2, x0, CX + (rnd(f + 9) - 0.5) * 12, OY + 2)
+  }
+  const flashOpacity = f % 11 === 0 ? 0.42 : (f + 5) % 17 === 0 ? 0.3 : power ? 0.12 : 0
+  const flash =
+    flashOpacity > 0
+      ? `<ellipse cx="${CX}" cy="${OY + 6}" rx="${W / 2}" ry="${H * 0.7}" fill="url(#fl)" opacity="${Math.min(1, flashOpacity * 2).toFixed(2)}"/>`
+      : ''
+  const shakeX = power ? (rnd(f * 3) - 0.5) * 3 : 0
+  const dy = f % 2 === 0 ? 0 : -1
+
+  return (
+    open +
+    defs +
+    matrix(f, power) +
+    flash +
+    bolts +
+    `<g shape-rendering="crispEdges" transform="translate(${n1(shakeX)} ${dy})">${codingSprite(f, power)}</g>` +
+    (power ? errorBanner(f) : '') +
+    `</svg>`
+  )
+}
+
+// ------------------------------------------------------------------- the mod
+let timer: { cancel: () => void } | undefined
+
+// The frame clock runs only while Claude is coding. Idle needs none: the idle
+// picture, the spinner and the usage bar all animate themselves.
+function retick($: EngineInterface, ms: number) {
+  timer?.cancel()
+  timer = $.clock.every(ms, () => {
+    void update($, frame, n => n + 1)
+  })
+}
+
+function stopTick() {
+  timer?.cancel()
+  timer = undefined
+}
+
+export const register: Register = on => {
+  const isMain = (e: object) => !(e as { agentId?: string }).agentId
+
+  on('session.start', async ($, e, next) => {
+    await update($, isCoding, () => false)
+    stopTick()
+    try {
+      const figures = limitsOf(await $.session.usage())
+      await update($, limits, () => figures)
+    } catch {
+      // no reading yet: the bar waits for the first session.measure
+    }
+    const saved = await $.store.get('isHidden')
+    if (typeof saved === 'boolean') {
+      await update($, isHidden, () => saved)
+    }
+    await $.command.register({
+      name: 'mascot',
+      description: 'Hide or show the pixel mascot above the prompt',
+    })
+
+    return next(e)
+  })
+
+  on('session.measure', async ($, e, next) => {
+    await update($, limits, () => limitsOf(e))
+
+    return next(e)
+  })
+
+  // The mascot codes from the moment a turn begins until it ends.
+  on('turn.start', async ($, e, next) => {
+    if (isMain(e)) {
+      await update($, isCoding, () => true)
+      retick($, TICK_MS)
+    }
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    if (isMain(e)) {
+      await update($, isCoding, () => false)
+      stopTick()
+    }
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'mascot' }, async $ => {
+    const now = !(await read($, isHidden))
+    await update($, isHidden, () => now)
+    await $.store.set('isHidden', now)
+
+    return { text: now ? 'Mascot hidden.' : 'Mascot shown.' }
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey) {
+      return next(e)
+    }
+
+    const els = $.ui.resolve(e)
+    const { Box, Text, Button } = els
+    const Svg = 'Svg' in els ? els.Svg : undefined
+    const hidden = await read($, isHidden)
+    const coding = e.props.isWorking || (await read($, isCoding))
+    const f = await read($, frame)
+    const lim = await read($, limits)
+    const columns = e.viewport?.columns ?? e.props.bodyColumns
+    const bars: Usage[] =
+      columns < USAGE_COLUMNS
+        ? [] // too narrow: hide the usage rather than overlap the status
+        : [
+            lim.five !== null
+              ? { label: '5h usage', percent: lim.five }
+              : { label: 'context', percent: lim.context ?? 0 },
+            ...(lim.week !== null && columns >= WEEKLY_COLUMNS ? [{ label: 'weekly', percent: lim.week }] : []),
+          ]
+
+    const setHidden = async (value: boolean) => {
+      await update($, isHidden, () => value)
+      await $.store.set('isHidden', value)
+    }
+
+    if (hidden) {
+      return (
+        <Box>
+          <Button
+            key="show"
+            label="Show mascot"
+            onPress={() => setHidden(false)}
+          />
+        </Box>
+      )
+    }
+
+    return (
+      <Box
+        key="mascot"
+        flexDirection="row"
+        justifyContent="space-between"
+        alignItems="center"
+        width="100%"
+      >
+        <Box flexDirection="row" alignItems="center" gap={2}>
+          {Svg ? (
+            <Svg
+              source={svg(f, coding)}
+              alt={
+                coding
+                  ? 'Claude Code mascot coding, wreathed in red neon flames and lightning'
+                  : 'Claude Code mascot, idle'
+              }
+              width={W}
+              height={H}
+            />
+          ) : (
+            <Text color={coding ? '#ff3355' : BODY}>
+              {coding ? '⚡🔥 ▐▛███▜▌ 🔥⚡' : '▐▛███▜▌'}
+            </Text>
+          )}
+          {Svg
+            ? bars.map(bar => (
+                <Svg
+                  key={bar.label}
+                  source={usageBar(bar)}
+                  isInteractive
+                  alt={`${bar.label} ${Math.round(bar.percent)} percent`}
+                  width={BW}
+                  height={IH}
+                />
+              ))
+            : null}
+        </Box>
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          {Svg ? (
+            <Svg
+              source={status(coding)}
+              isInteractive
+              alt={coding ? 'Claude is coding' : 'Claude is idle'}
+              width={SW}
+              height={IH}
+            />
+          ) : null}
+          <Button key="hide" label="hide" onPress={() => setHidden(true)} />
+        </Box>
+      </Box>
+    )
+  })
+}

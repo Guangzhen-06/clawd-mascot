@@ -1,0 +1,38 @@
+# Clawd mascot for Claude Code
+
+Claude Code's pixel mascot, living in a strip just above the prompt box:
+
+- **Idle:** its own idle animation (it turns, winks, sets down a laptop and types).
+- **While Claude works:** green Matrix rain behind it, red lightning from above with an ERROR glitch on each strike, and the mascot typing with glowing eyes.
+- **Usage:** a 5-hour usage bar and a weekly usage bar (the weekly one folds away in a narrow window).
+- **Hide / show:** the `hide` button on the right, or type `/mascot`.
+
+## Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install clawd-mascot --marketplace Guangzhen-06/clawd-mascot
+```
+
+Answer `y` to add the marketplace, then pick a scope (user is first).
+
+From a shell:
+
+```
+claude plugin install clawd-mascot --marketplace Guangzhen-06/clawd-mascot
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with `Guangzhen-06/clawd-mascot`, then Add plugin.
+
+Then start a new Claude Code session; the mascot appears above the prompt box.
+
+## Needs
+
+A recent Claude Code (2.1.330 or newer), since mods with function hooks are an early-access feature. The animated pictures show in the desktop app; a terminal shows a text mascot instead.
+
+## Remove
+
+```
+claude plugin uninstall clawd-mascot
+```

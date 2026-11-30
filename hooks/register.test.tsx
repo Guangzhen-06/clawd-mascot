@@ -1,0 +1,75 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+const band = (surface: 'desktop' | 'terminal', isWorking: boolean) =>
+  ({
+    plugin: 'clawd-mascot',
+    surface,
+    component: 'AbovePrompt',
+    props: {
+      hasSurvey: false,
+      isCollapsed: false,
+      isWorking,
+      maxRows: 10,
+      bodyColumns: 80,
+    },
+  }) as const
+
+test('desktop draws the mascot and a working toggle', async ($, on) => {
+  mock.store(on)
+  const idle = await $.ui.mount(band('desktop', false) as never)
+  const idleSvg = await idle.find({ type: 'Svg' })
+  expect(idleSvg).toBeDefined()
+  await idle.unmount()
+
+  const busy = await $.ui.mount(band('desktop', true) as never)
+  expect(await busy.find({ type: 'Svg' })).toBeDefined()
+  await busy.press({ key: 'hide' })
+  expect(await busy.find({ key: 'show' })).toBeDefined()
+  expect(await busy.find({ type: 'Svg' })).toBeUndefined()
+  await busy.press({ key: 'show' })
+  expect(await busy.find({ key: 'hide' })).toBeDefined()
+  await busy.unmount()
+})
+
+test('weekly bar folds first, then all usage, as the band narrows', async ($, on) => {
+  mock.store(on)
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  await $.session.measure({
+    context: { window: 200000, tokens: 60000, percent: 30 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 42 },
+      { kind: 'seven_day', percentUsed: 17 },
+    ],
+    changed: ['context', 'rateLimits'],
+  })
+  const at = (bodyColumns: number) =>
+    ({ ...band('desktop', false), props: { ...band('desktop', false).props, bodyColumns } }) as never
+
+  const labels = async (ui: { findAll: (q: { type: 'Svg' }) => Promise<unknown[]> }) =>
+    (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
+
+  const wide = await $.ui.mount(at(105))
+  const wideBars = await labels(wide)
+  expect(wideBars).toContain('5h usage 42 percent')
+  expect(wideBars).toContain('weekly 17 percent')
+  await wide.unmount()
+
+  const mid = await $.ui.mount(at(80))
+  const midBars = await labels(mid)
+  expect(midBars).toContain('5h usage 42 percent')
+  expect(midBars).not.toContain('weekly 17 percent')
+  await mid.unmount()
+
+  // too narrow: no usage at all, rather than overlapping the status
+  const narrow = await $.ui.mount(at(60))
+  const narrowBars = await labels(narrow)
+  expect(narrowBars.some(l => l.includes('usage') || l.includes('weekly'))).toBe(false)
+  expect(narrowBars).toContain('Claude is idle')
+  await narrow.unmount()
+})
+
+test('terminal falls back to text art', async $ => {
+  const ui = await $.ui.mount(band('terminal', true) as never)
+  expect(await ui.find({ key: 'hide' })).toBeDefined()
+  await ui.unmount()
+})
