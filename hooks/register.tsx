@@ -153,19 +153,24 @@ function idleSvg(): string {
 const IDLE_SVG = idleSvg()
 
 // Coding: the hands type, the legs scuttle and the eyes blaze and scan.
-function codingSprite(f: number, power: boolean): string {
+// The typing body: hands up and down, legs scuttling (pose 0 or 1).
+function codingBody(pose: number): string {
   const cells = FRONT.map(r => r.replace(/E/g, 'X').split(''))
-  const leftUp = f % 2 === 0
+  const leftUp = pose === 0
   put(cells, 2, 5, '.')
   put(cells, 12, 5, '.')
   put(cells, 2, leftUp ? 4 : 6, 'X')
   put(cells, 12, leftUp ? 6 : 4, 'X')
   cells[9] = '...............'.split('')
-  for (const c of f % 2 === 0 ? [4, 8] : [6, 10]) put(cells, c, 9, 'X')
+  for (const c of pose === 0 ? [4, 8] : [6, 10]) put(cells, c, 9, 'X')
+  return drawPose(cells.map(r => r.join('')))
+}
 
+// The glowing eyes of frame f: scanning sideways, white on a strike.
+function codingEyes(f: number, power: boolean): string {
   const look = [0, 1, 1, 0, -1, -1][Math.floor(f / 3) % 6] ?? 0
   const blink = !power && f % 14 === 13
-  let out = drawPose(cells.map(r => r.join('')))
+  let out = ''
   for (const c of [5, 9]) {
     const x = GX + (c + look) * PX
     const y = GY + 4 * PX
@@ -254,6 +259,110 @@ function errorBanner(f: number): string {
   return (
     `<text ${common} fill="#00e0ff" opacity="0.55" transform="translate(-1 0)">ERROR</text>` +
     `<text ${common} fill="#ff2a44" opacity="0.95">ERROR</text>`
+  )
+}
+
+// ------------------------------------------------------------- coding loop
+// The coding scene as one picture that animates itself (SMIL), like the idle
+// one: the rain scrolls by itself, the mascot's two typing poses alternate, and
+// lightning, flash and ERROR show on their own frames. Nothing is redrawn while
+// Claude works, so it cannot stutter or flicker.
+const LOOP_N = 22
+const LOOP_FRAME_S = 0.09
+const CODE_LOOP_S = `${(LOOP_N * LOOP_FRAME_S).toFixed(2)}s`
+// strike frames: which bolt (a: from above, b: from the side) and how bright the flash
+const STRIKES: Record<number, { a?: number; b?: number; flash: number }> = {
+  0: { a: 0, flash: 0.42 },
+  1: { a: 0, flash: 0.12 },
+  2: { a: 0, flash: 0.12 },
+  7: { b: 1, flash: 0.3 },
+  8: { b: 1, flash: 0.12 },
+  13: { a: 2, flash: 0.42 },
+  14: { a: 2, flash: 0.12 },
+  15: { a: 2, flash: 0.12 },
+}
+const isPower = (k: number) => STRIKES[k] !== undefined
+const loopTimes = Array.from({ length: LOOP_N }, (_, k) => (k / LOOP_N).toFixed(4)).join(';')
+
+// A group shown only on the frames `on` picks.
+function onFrames(on: (k: number) => boolean, body: string): string {
+  const values = Array.from({ length: LOOP_N }, (_, k) => (on(k) ? 'visible' : 'hidden')).join(';')
+  return (
+    `<g visibility="${on(0) ? 'visible' : 'hidden'}">` +
+    `<animate attributeName="visibility" calcMode="discrete" values="${values}" keyTimes="${loopTimes}" dur="${CODE_LOOP_S}" repeatCount="indefinite"/>` +
+    body +
+    `</g>`
+  )
+}
+
+// A group nudged by a per-frame offset.
+function shaken(offset: (k: number) => [number, number], body: string): string {
+  const values = Array.from({ length: LOOP_N }, (_, k) => offset(k).map(n1).join(' ')).join(';')
+  return (
+    `<g><animateTransform attributeName="transform" type="translate" calcMode="discrete" values="${values}" keyTimes="${loopTimes}" dur="${CODE_LOOP_S}" repeatCount="indefinite"/>` +
+    body +
+    `</g>`
+  )
+}
+
+// One layer of rain: every column falls on its own, forever.
+function rainLayer(red: boolean): string {
+  let out = ''
+  for (let c = 0; c < RAIN_COLS; c++) {
+    const speed = 0.9 + rnd(c * 5.3) * 1.4
+    const length = 3 + Math.floor(rnd(c * 2.1) * 3)
+    const span = H + length * STEP + STEP
+    const dur = (span / (speed * 1.8)) * LOOP_FRAME_S
+    const edge = 1 - (Math.abs(c + 0.5 - RAIN_COLS / 2) / (RAIN_COLS / 2)) * 0.55
+    let glyphs = ''
+    for (let k = 0; k < length; k++) {
+      const ch = GLYPHS[Math.floor(rnd(c * 31 + k * 7) * GLYPHS.length)] ?? '0'
+      const isHead = k === 0
+      const fill = red ? (isHead ? '#ffd0d6' : '#ff2a44') : isHead ? '#d8ffe6' : '#19ff6a'
+      const opacity = Math.min(1, (isHead ? 1 : 0.9 * (1 - k / length) * edge) * (red ? 1.3 : 1))
+      glyphs += `<text x="${n1(c * STEP + STEP / 2)}" y="${-k * STEP}" font-family="monospace" font-size="7" text-anchor="middle" fill="${fill}" opacity="${opacity.toFixed(2)}">${ch}</text>`
+    }
+    out +=
+      `<g><animateTransform attributeName="transform" type="translate" values="0 ${-STEP};0 ${span - STEP}" dur="${dur.toFixed(2)}s" begin="-${(rnd(c * 9.7) * dur).toFixed(2)}s" repeatCount="indefinite"/>` +
+      glyphs +
+      `</g>`
+  }
+  return out
+}
+
+function codingLoopSvg(): string {
+  const defs =
+    `<defs><radialGradient id="fl"><stop offset="0" stop-color="#ffe0e5" stop-opacity="0.9"/><stop offset="0.5" stop-color="#ff6b82" stop-opacity="0.35"/><stop offset="1" stop-color="#ff6b82" stop-opacity="0"/></radialGradient></defs>`
+  // rain: green, turning red and jittering sideways while lightning strikes
+  const rain =
+    onFrames(k => !isPower(k), rainLayer(false)) +
+    onFrames(isPower, shaken(k => [isPower(k) ? (rnd(k * 3) - 0.5) * 8 : 0, 0], rainLayer(true)))
+  // flash, bolts and tearing scanlines on the strike frames
+  let strikes = ''
+  let banners = ''
+  for (const [key, st] of Object.entries(STRIKES)) {
+    const k = Number(key)
+    let fx = `<ellipse cx="${CX}" cy="${OY + 6}" rx="${W / 2}" ry="${H * 0.7}" fill="url(#fl)" opacity="${Math.min(1, st.flash * 2).toFixed(2)}"/>`
+    if (st.a !== undefined) fx += bolt(k * 7 + 1, CX - 22 + ((st.a * 19) % 44), CX + (rnd(k) - 0.5) * 10, OY + 2)
+    if (st.b !== undefined) fx += bolt(k * 5 + 2, CX + (st.b % 2 ? 26 : -26), CX + (rnd(k + 9) - 0.5) * 12, OY + 2)
+    for (let i = 0; i < 3; i++) {
+      fx += rect(0, rnd(k * 11 + i) * H, W, 1 + rnd(k + i * 3), '#ff2a44', `opacity="${(0.25 + rnd(k * 2 + i) * 0.35).toFixed(2)}"`)
+    }
+    strikes += onFrames(j => j === k, fx)
+    banners += onFrames(j => j === k, errorBanner(k))
+  }
+  // the mascot: two typing poses alternating, eyes per frame, a shake on strikes
+  const bodies = [0, 1].map(v => onFrames(k => k % 2 === v, codingBody(v))).join('')
+  let eyes = ''
+  for (let k = 0; k < LOOP_N; k++) eyes += onFrames(j => j === k, codingEyes(k, isPower(k)))
+  const sprite = shaken(
+    k => [isPower(k) ? (rnd(k * 3) - 0.5) * 3 : 0, k % 2 === 0 ? 0 : -1],
+    `<g shape-rendering="crispEdges">${bodies}${eyes}</g>`,
+  )
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">` +
+    defs + rain + strikes + sprite + banners +
+    `</svg>`
   )
 }
 
@@ -423,7 +532,7 @@ function leavingSvg(): string {
   const px = 3
   const doorX = LEAVE_W - 11 * 2 - 4
   const doorY = (IH - 13 * 2) / 2
-  const inside = doorX + 2 // the doorway's left edge: the mascot vanishes past it
+  const insideRight = doorX + 8 * 2 // the doorway's inner right edge: the mascot vanishes past it
   const walkerY = doorY + 13 * 2 - 7 * px
   const step = (legs: string) =>
     pixels(['....XXXXXXX', '....XEXXXEX', '..XXXXXXXXXXX', '....XXXXXXX', '....XXXXXXX', legs, legs], px, 0, 0, { X: BODY, E: '#1b1b1b' })
@@ -431,22 +540,26 @@ function leavingSvg(): string {
   const legsB = '.....X.X.X.X'
   const s = (ms: number) => `${(ms / 1000).toFixed(2)}s`
   const doorClosed = pixels(DOOR, 2, doorX, doorY, { L: ICON, D: ICON_DARK, K: ICON })
-  const doorOpen = pixels(DOOR_OPEN, 2, doorX, doorY, { L: ICON, I: '#0d0d0c' })
+  // the open door in two layers: its dark inside behind the mascot, its frame in front
+  const doorDark = pixels(DOOR_OPEN, 2, doorX, doorY, { I: '#0d0d0c' })
+  const doorFrame = pixels(DOOR_OPEN, 2, doorX, doorY, { L: ICON })
   const vis = (on: number, off: number) =>
     `<set attributeName="visibility" to="visible" begin="${s(on)}" fill="freeze"/>` +
     (off < LEAVE_MS ? `<set attributeName="visibility" to="hidden" begin="${s(off)}" fill="freeze"/>` : '')
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${LEAVE_W} ${IH}" width="${LEAVE_W}" height="${IH}" shape-rendering="crispEdges">` +
-    `<defs><clipPath id="doorway"><rect x="0" y="0" width="${inside + 18}" height="${IH}"/></clipPath></defs>` +
-    // the door: closed, then open while it walks through, then closed again
-    `<g>${doorClosed}<set attributeName="visibility" to="hidden" begin="0.25s" fill="freeze"/><set attributeName="visibility" to="visible" begin="${s(LEAVE_MS - 350)}" fill="freeze"/></g>` +
-    `<g visibility="hidden">${doorOpen}${vis(250, LEAVE_MS - 350)}</g>` +
-    // the walker, clipped by the doorway so it disappears into it
+    `<defs><clipPath id="doorway"><rect x="0" y="0" width="${insideRight}" height="${IH}"/></clipPath></defs>` +
+    // behind: the dark doorway, once the door has opened
+    `<g visibility="hidden">${doorDark}${vis(250, LEAVE_MS - 350)}</g>` +
+    // the walker, cut off at the doorway's inner edge so it steps inside, not over the door
     `<g clip-path="url(#doorway)"><g transform="translate(-34 ${walkerY})">` +
     `<animateTransform attributeName="transform" type="translate" values="-34 ${walkerY};${doorX - 10} ${walkerY};${doorX + 22} ${walkerY}" keyTimes="0;0.62;1" dur="${s(LEAVE_MS - 400)}" fill="freeze"/>` +
     `<g>${step(legsA)}<animate attributeName="visibility" values="visible;hidden" dur="0.24s" calcMode="discrete" repeatCount="indefinite"/></g>` +
     `<g visibility="hidden">${step(legsB)}<animate attributeName="visibility" values="hidden;visible" dur="0.24s" calcMode="discrete" repeatCount="indefinite"/></g>` +
     `</g></g>` +
+    // in front: the door frame while open, then the closed door over everything
+    `<g visibility="hidden">${doorFrame}${vis(250, LEAVE_MS - 350)}</g>` +
+    `<g>${doorClosed}<set attributeName="visibility" to="hidden" begin="0.25s" fill="freeze"/><set attributeName="visibility" to="visible" begin="${s(LEAVE_MS - 350)}" fill="freeze"/></g>` +
     `</svg>`
   )
 }
@@ -698,50 +811,12 @@ function status(coding: boolean): string {
 }
 
 // ------------------------------------------------------------------ the picture
-function svg(f: number, coding: boolean): string {
-  const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">`
-
-  if (!coding) {
-    return IDLE_SVG
-  }
-
-  const defs =
-    `<defs>` +
-    `<radialGradient id="fl"><stop offset="0" stop-color="#ffe0e5" stop-opacity="0.9"/><stop offset="0.5" stop-color="#ff6b82" stop-opacity="0.35"/><stop offset="1" stop-color="#ff6b82" stop-opacity="0"/></radialGradient>` +
-    `</defs>`
-
-  // Strikes come in two uneven rhythms so they never feel looped.
-  const aOn = f % 11 < 3
-  const bOn = (f + 5) % 17 < 2
-  const power = aOn || bOn
-  let bolts = ''
-  if (aOn) {
-    const x0 = CX - 22 + ((Math.floor(f / 11) * 19) % 44)
-    bolts += bolt(f * 7 + 1, x0, CX + (rnd(f) - 0.5) * 10, OY + 2)
-  }
-  if (bOn) {
-    const x0 = CX + (Math.floor(f / 17) % 2 ? 26 : -26)
-    bolts += bolt(f * 5 + 2, x0, CX + (rnd(f + 9) - 0.5) * 12, OY + 2)
-  }
-  const flashOpacity = f % 11 === 0 ? 0.42 : (f + 5) % 17 === 0 ? 0.3 : power ? 0.12 : 0
-  const flash =
-    flashOpacity > 0
-      ? `<ellipse cx="${CX}" cy="${OY + 6}" rx="${W / 2}" ry="${H * 0.7}" fill="url(#fl)" opacity="${Math.min(1, flashOpacity * 2).toFixed(2)}"/>`
-      : ''
-  const shakeX = power ? (rnd(f * 3) - 0.5) * 3 : 0
-  const dy = f % 2 === 0 ? 0 : -1
-
-  return (
-    open +
-    defs +
-    matrix(f, power) +
-    flash +
-    bolts +
-    `<g shape-rendering="crispEdges" transform="translate(${n1(shakeX)} ${dy})">${codingSprite(f, power)}</g>` +
-    (power ? errorBanner(f) : '') +
-    `</svg>`
-  )
+function svg(coding: boolean): string {
+  return coding ? CODING_SVG : IDLE_SVG
 }
+
+// Built once, after everything it draws with is defined.
+const CODING_SVG = codingLoopSvg()
 
 // ------------------------------------------------------------------- the mod
 let timer: { cancel: () => void } | undefined
@@ -819,7 +894,6 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (isMain(e)) {
       await update($, isCoding, () => true)
-      retick($, TICK_MS)
     }
 
     return next(e)
@@ -886,7 +960,6 @@ export const register: Register = on => {
     const leaving = await read($, isLeaving)
     const hidden = await read($, isHidden)
     const coding = e.props.isWorking || (await read($, isCoding))
-    const f = await read($, frame)
     const lim = await read($, limits)
     const columns = e.viewport?.columns ?? e.props.bodyColumns
     const bars: Usage[] =
@@ -902,7 +975,8 @@ export const register: Register = on => {
     const clickable = (key: string, source: string, alt: string, picW: number, picH: number) =>
       Svg ? (
         <Box key={`${key}-box`} position="relative">
-          <Svg source={source} isInteractive alt={alt} width={picW} height={picH} />
+          {/* a plain image, not an interactive frame, so nothing under the click layer can take the click */}
+          <Svg source={source} alt={alt} width={picW} height={picH} />
           {Client ? (
             <Box position="absolute" top={0} left={0} right={0} bottom={0}>
               <Client key={key} module="./clicker.tsx" width="100%" height="100%" />
@@ -946,7 +1020,7 @@ export const register: Register = on => {
           {Svg ? (
             <Box key="mascot-hit" position="relative">
               <Svg
-                source={leaving ? BLANK_MASCOT : svg(f, coding)}
+                source={leaving ? BLANK_MASCOT : svg(coding)}
                 alt={
                   leaving
                     ? 'The mascot has walked to the door'
