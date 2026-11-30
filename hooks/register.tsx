@@ -323,12 +323,12 @@ function detailOf(b: {
 // Hidden, the mascot hangs on to the top of the chat box: its head over the edge,
 // hands gripping it, blinking now and then. A click brings it back.
 const PEEK_W = 52
-const PEEK_H = 26
+const PEEK_H = 16 // just the head and hands: the strip is as short as it can be
 
 function peekSvg(): string {
   const P = 4
   const x0 = (PEEK_W - 11 * P) / 2
-  const y0 = PEEK_H - 4 * P - 2 // the hands reach the bottom edge
+  const y0 = PEEK_H - 4 * P // the hands sit on the bottom edge
   const rows = ['..XXXXXXX..', '..XEXXXEX..', 'XXXXXXXXXXX', 'X.........X']
   let body = ''
   let eyes = ''
@@ -798,7 +798,7 @@ export const register: Register = on => {
         return next(e)
       }
       return (
-        <Box key="peek-row" flexDirection="row" justifyContent="flex-end" width="100%" paddingRight={4}>
+        <Box key="peek-row" flexDirection="row" justifyContent="flex-end" alignItems="flex-end" width="100%" paddingRight={4} paddingTop={0} paddingBottom={0}>
           <Box key="peek" position="relative">
             <Svg source={PEEK_SVG} isInteractive alt="Mascot peeking over the chat box (click to show it)" width={PEEK_W} height={PEEK_H} />
             {Client ? (
