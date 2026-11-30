@@ -19,7 +19,8 @@ const Clicker: ClientModule<null, true> = (_props, surface) => {
     })
     surface.setState(true)
   }
-  return <Box />
+  // fill the whole region the mod gave it, so every part of it takes clicks
+  return <Box width={surface.columns} height={surface.rows} />
 }
 
 export default Clicker

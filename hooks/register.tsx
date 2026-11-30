@@ -433,6 +433,7 @@ function detailOf(b: {
 // Hidden, the mascot hangs on to the top of the chat box: its head over the edge,
 // hands gripping it, blinking now and then. A click brings it back.
 const PEEK_W = 52
+const PEEK_CELLS_W = 7
 const PEEK_H = 16 // just the head and hands: the strip is as short as it can be
 
 function peekSvg(): string {
@@ -471,6 +472,11 @@ const PEEK_SVG = peekSvg()
 const ICON = '#d6d4cc'
 const ICON_DARK = '#5f5e5a'
 const BTN_W = 44 // square, the whole square clicks
+// The click layer is sized in text cells (about 7-8px wide, 16-20px tall in the
+// app), set outright: a size taken from the picture can collapse to a sliver.
+// These cover the 44px square with a little to spare.
+const BTN_CELLS_W = 6
+const BTN_CELLS_H = 3
 const BTN_H = IH
 
 function pixels(rows: string[], px: number, x0: number, y0: number, colours: Record<string, string>): string {
@@ -978,8 +984,8 @@ export const register: Register = on => {
           {/* a plain image, not an interactive frame, so nothing under the click layer can take the click */}
           <Svg source={source} alt={alt} width={picW} height={picH} />
           {Client ? (
-            <Box position="absolute" top={0} left={0} right={0} bottom={0}>
-              <Client key={key} module="./clicker.tsx" width="100%" height="100%" />
+            <Box position="absolute" top={0} left={0}>
+              <Client key={key} module="./clicker.tsx" width={BTN_CELLS_W} height={BTN_CELLS_H} />
             </Box>
           ) : null}
         </Box>
@@ -999,8 +1005,8 @@ export const register: Register = on => {
           <Box key="peek" position="relative">
             <Svg source={PEEK_SVG} isInteractive alt="Mascot peeking over the chat box (click to show it)" width={PEEK_W} height={PEEK_H} />
             {Client ? (
-              <Box position="absolute" top={0} left={0} right={0} bottom={0}>
-                <Client key="peek-click" module="./clicker.tsx" width="100%" height="100%" />
+              <Box position="absolute" top={0} left={0}>
+                <Client key="peek-click" module="./clicker.tsx" width={PEEK_CELLS_W} height={1} />
               </Box>
             ) : null}
           </Box>
