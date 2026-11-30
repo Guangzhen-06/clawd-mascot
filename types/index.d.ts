@@ -4,7 +4,16 @@ declare module 'claude-code' {
       isHidden: boolean
       isCoding: boolean
       frame: number
-      limits: { five: number | null; week: number | null; context: number | null }
+      isOpen: boolean
+      plan: {
+        five: number | null
+        week: number | null
+        context: number | null
+        fiveResets: string | null
+        weekResets: string | null
+        isStale: boolean
+      }
+      detail: { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] } | null
     }
   }
 }

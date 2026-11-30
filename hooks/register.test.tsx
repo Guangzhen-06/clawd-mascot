@@ -63,9 +63,42 @@ test('weekly bar folds first, then all usage, as the band narrows', async ($, on
   // too narrow: no usage at all, rather than overlapping the status
   const narrow = await $.ui.mount(at(60))
   const narrowBars = await labels(narrow)
-  expect(narrowBars.some(l => l.includes('usage') || l.includes('weekly'))).toBe(false)
+  expect(narrowBars.some(l => l.startsWith('5h usage') || l.startsWith('weekly'))).toBe(false)
   expect(narrowBars).toContain('Claude is idle')
   await narrow.unmount()
+})
+
+test('the usage button opens the box, and again closes it', async ($, on) => {
+  mock.store(on)
+  mock.clock(on, { now: Date.parse('2026-11-30T12:00:00Z') })
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  await $.session.measure({
+    context: { window: 1000000, tokens: 670000, percent: 67 },
+    rateLimits: [
+      { kind: 'five_hour', percentUsed: 13, resetsAt: '2026-11-30T14:30:00Z' },
+      { kind: 'seven_day', percentUsed: 33, resetsAt: '2026-12-03T09:00:00Z' },
+    ],
+    changed: ['context', 'rateLimits'],
+  })
+  const wide = { ...band('desktop', false), props: { ...band('desktop', false).props, bodyColumns: 120 } } as never
+  type Drawing = {
+    press: (q: { key: string }) => Promise<void>
+    findAll: (q: { type: 'Svg' }) => Promise<unknown[]>
+    unmount: () => Promise<void>
+  }
+  const ui = (await $.ui.mount(wide)) as unknown as Drawing
+  const alts = async () =>
+    (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
+
+  expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
+  await ui.press({ key: 'details' })
+  const opened = await alts()
+  expect(opened.some(a => a.startsWith('Plan usage: 5-hour 13 percent, weekly 33 percent'))).toBe(true)
+  expect(opened.some(a => a.startsWith('Context usage'))).toBe(true)
+
+  await ui.press({ key: 'details' })
+  expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
+  await ui.unmount()
 })
 
 test('terminal falls back to text art', async $ => {

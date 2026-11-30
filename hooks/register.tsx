@@ -6,11 +6,18 @@ import { IDLE_H, IDLE_LEN, IDLE_RECTS, IDLE_STARTS, IDLE_W } from './idleFrames'
 const isHidden = atom({ plugin: 'clawd-mascot', key: 'isHidden' } as const, false)
 const isCoding = atom({ plugin: 'clawd-mascot', key: 'isCoding' } as const, false)
 const frame = atom({ plugin: 'clawd-mascot', key: 'frame' } as const, 0)
-const limits = atom({ plugin: 'clawd-mascot', key: 'limits' } as const, {
+const limits = atom({ plugin: 'clawd-mascot', key: 'plan' } as const, {
   five: null as number | null,
   week: null as number | null,
   context: null as number | null,
+  fiveResets: null as string | null,
+  weekResets: null as string | null,
+  isStale: false,
 })
+const isOpen = atom({ plugin: 'clawd-mascot', key: 'isOpen' } as const, false)
+const detail = atom({ plugin: 'clawd-mascot', key: 'detail' } as const, null as ContextDetail | null)
+
+type ContextDetail = { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] }
 
 // ---------------------------------------------------------------- geometry
 // One canvas size for idle and coding, so the band never changes height.
@@ -251,19 +258,186 @@ function errorBanner(f: number): string {
 
 // ------------------------------------------------------------------- usage
 type Usage = { label: string; percent: number }
-type Limits = { five: number | null; week: number | null; context: number | null }
+type Limits = {
+  five: number | null
+  week: number | null
+  context: number | null
+  fiveResets: string | null
+  weekResets: string | null
+  isStale: boolean
+}
 
 // The figures the bars show: the 5-hour and weekly plan windows the account
 // reports, and how full the context window is (shown when there is no 5-hour one).
 function limitsOf(u: {
   context: { percent?: number }
-  rateLimits: { kind: string; percentUsed: number }[]
+  rateLimits: { kind: string; percentUsed: number; resetsAt?: string }[]
 }): Limits {
+  const five = u.rateLimits.find(l => l.kind === 'five_hour')
+  const week = u.rateLimits.find(l => l.kind === 'seven_day')
   return {
-    five: u.rateLimits.find(l => l.kind === 'five_hour')?.percentUsed ?? null,
-    week: u.rateLimits.find(l => l.kind === 'seven_day')?.percentUsed ?? null,
+    five: five?.percentUsed ?? null,
+    week: week?.percentUsed ?? null,
     context: u.context.percent ?? null,
+    fiveResets: five?.resetsAt ?? null,
+    weekResets: week?.resetsAt ?? null,
+    isStale: false,
   }
+}
+
+// A fresh session has no plan reading until Claude's first reply: show the last
+// one seen (kept in the mod's store), unless its window has reset since.
+function remembered(saved: unknown, now: number, context: number | null): Limits | null {
+  if (!saved || typeof saved !== 'object') return null
+  const v = saved as Partial<Limits>
+  const live = (pct: unknown, resets: unknown) =>
+    typeof pct === 'number' && (typeof resets !== 'string' || Date.parse(resets) > now)
+  const fiveOk = live(v.five, v.fiveResets)
+  const weekOk = live(v.week, v.weekResets)
+  if (!fiveOk && !weekOk) return null
+  return {
+    five: fiveOk ? (v.five as number) : null,
+    week: weekOk ? (v.week as number) : null,
+    context,
+    fiveResets: fiveOk && typeof v.fiveResets === 'string' ? v.fiveResets : null,
+    weekResets: weekOk && typeof v.weekResets === 'string' ? v.weekResets : null,
+    isStale: true,
+  }
+}
+
+function detailOf(b: {
+  categories: { name: string; tokens: number; kind: string }[]
+  totalTokens: number
+  rawMaxTokens: number
+}): ContextDetail {
+  return {
+    total: b.totalTokens,
+    max: b.rawMaxTokens,
+    rows: b.categories
+      .filter(c => c.kind !== 'deferred' && c.tokens > 0)
+      .map(c => ({ name: c.name, tokens: c.tokens, kind: c.kind })),
+  }
+}
+
+// ------------------------------------------------------------- expanded box
+const PANEL_H = 210
+const PLAN_W = 300
+const CTX_W = 400
+const SLICE = ['#4f8ef7', '#f2783a', '#14b88a', '#e8b221', '#ec4d9a', '#9b6cf2', '#3fc1d6', '#c7d34a']
+
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+function fmtTokens(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`
+  return String(Math.round(n))
+}
+
+function resetsIn(iso: string | null, now: number): string {
+  if (!iso) return ''
+  const ms = Date.parse(iso) - now
+  if (!(ms > 0)) return 'resets soon'
+  const h = Math.floor(ms / 3600000)
+  const m = Math.floor((ms % 3600000) / 60000)
+  if (h >= 24) return `resets in ${Math.floor(h / 24)}d ${h % 24}h`
+  return `resets in ${h}h ${m}m`
+}
+
+// The 5-hour and weekly windows: a big percentage, a bar and when it resets.
+function planPanel(lim: Limits, now: number): string {
+  const block = (y: number, label: string, pct: number | null, resets: string | null) => {
+    if (pct === null) {
+      return (
+        `<text x="16" y="${y}" font-family="monospace" font-size="11" fill="#a8a6a0">${label}</text>` +
+        `<text x="16" y="${y + 26}" font-family="monospace" font-size="11" fill="#6e6c66">no reading yet</text>`
+      )
+    }
+    const p = Math.max(0, Math.min(100, pct))
+    const bw = PLAN_W - 32
+    const fw = p > 0 ? Math.max(6, (bw * p) / 100) : 0
+    const hot = p >= 85
+    return (
+      `<text x="16" y="${y}" font-family="monospace" font-size="11" fill="#a8a6a0">${label}</text>` +
+      `<text x="${PLAN_W - 16}" y="${y + 2}" text-anchor="end" font-family="monospace" font-size="20" font-weight="bold" fill="${hot ? '#ff8a24' : '#f0efe9'}">${Math.round(p)}%</text>` +
+      `<rect x="16" y="${y + 12}" width="${bw}" height="8" rx="4" fill="#333331" stroke="#4a4a47" stroke-width="0.8"/>` +
+      (fw > 0 ? `<rect x="16" y="${y + 12}" width="${n1(fw)}" height="8" rx="4" fill="url(#pf${hot ? 'h' : 'n'})"/>` : '') +
+      `<text x="16" y="${y + 36}" font-family="monospace" font-size="10" fill="#7d7b75">${resetsIn(resets, now)}</text>`
+    )
+  }
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PLAN_W} ${PANEL_H}" width="${PLAN_W}" height="${PANEL_H}">` +
+    `<defs><linearGradient id="pfn" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d97757"/><stop offset="1" stop-color="#ff9d6a"/></linearGradient>` +
+    `<linearGradient id="pfh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e8590c"/><stop offset="1" stop-color="#ff8a24"/></linearGradient></defs>` +
+    `<rect x="0.5" y="0.5" width="${PLAN_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
+    `<text x="16" y="26" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f0efe9">Plan usage</text>` +
+    (lim.isStale ? `<text x="${PLAN_W - 16}" y="26" text-anchor="end" font-family="monospace" font-size="10" fill="#6e6c66">last seen</text>` : '') +
+    block(62, '5-hour window', lim.five, lim.fiveResets) +
+    block(132, 'Weekly', lim.week, lim.weekResets) +
+    `</svg>`
+  )
+}
+
+function slicePath(cx: number, cy: number, r: number, a0: number, a1: number): string {
+  if (a1 - a0 >= Math.PI * 2 - 1e-6) {
+    return `M ${cx - r} ${cy} A ${r} ${r} 0 1 1 ${cx + r} ${cy} A ${r} ${r} 0 1 1 ${cx - r} ${cy} Z`
+  }
+  const x0 = cx + r * Math.sin(a0)
+  const y0 = cy - r * Math.cos(a0)
+  const x1 = cx + r * Math.sin(a1)
+  const y1 = cy - r * Math.cos(a1)
+  const large = a1 - a0 > Math.PI ? 1 : 0
+  return `M ${cx} ${cy} L ${n1(x0)} ${n1(y0)} A ${r} ${r} 0 ${large} 1 ${n1(x1)} ${n1(y1)} Z`
+}
+
+// The context window as a pie chart, with a legend of what fills it.
+function contextPanel(d: ContextDetail | null, percent: number | null): string {
+  const head =
+    `<rect x="0.5" y="0.5" width="${CTX_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
+    `<text x="16" y="26" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f0efe9">Context</text>`
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CTX_W} ${PANEL_H}" width="${CTX_W}" height="${PANEL_H}">`
+  if (!d || d.max <= 0) {
+    return (
+      open + head +
+      `<text x="16" y="62" font-family="monospace" font-size="12" fill="#a8a6a0">${percent === null ? 'Measuring...' : `${Math.round(percent)}% used`}</text></svg>`
+    )
+  }
+  const used = Math.round((d.total / d.max) * 100)
+  let colorAt = 0
+  const rows = d.rows.map(row => ({
+    ...row,
+    color: row.kind === 'free' ? '#3a3a38' : row.kind === 'buffer' ? '#55534e' : SLICE[colorAt++ % SLICE.length] ?? '#888',
+  }))
+  const sum = rows.reduce((a, row) => a + row.tokens, 0) || 1
+  const cx = 84
+  const cy = 118
+  const rad = 66
+  let a = 0
+  let pie = ''
+  for (const row of rows) {
+    const da = (row.tokens / sum) * Math.PI * 2
+    if (da > 0.002) pie += `<path d="${slicePath(cx, cy, rad, a, a + da)}" fill="${row.color}" stroke="#262624" stroke-width="1"/>`
+    a += da
+  }
+  pie += `<circle cx="${cx}" cy="${cy}" r="${rad * 0.42}" fill="#262624"/>` +
+    `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="monospace" font-size="15" font-weight="bold" fill="#f0efe9">${used}%</text>`
+  const shown = rows.slice(0, 8)
+  const legend = shown
+    .map((row, i) => {
+      const y = 58 + i * 18
+      const name = row.name.length > 20 ? `${row.name.slice(0, 19)}…` : row.name
+      return (
+        `<rect x="172" y="${y - 9}" width="10" height="10" rx="2" fill="${row.color}"/>` +
+        `<text x="190" y="${y}" font-family="sans-serif" font-size="11" fill="#d6d4cc">${esc(name)}</text>` +
+        `<text x="${CTX_W - 62}" y="${y}" text-anchor="end" font-family="monospace" font-size="10" fill="#a8a6a0">${fmtTokens(row.tokens)}</text>` +
+        `<text x="${CTX_W - 16}" y="${y}" text-anchor="end" font-family="monospace" font-size="10" fill="#a8a6a0">${((row.tokens / d.max) * 100).toFixed(1)}%</text>`
+      )
+    })
+    .join('')
+  return (
+    open + head +
+    `<text x="${CTX_W - 16}" y="26" text-anchor="end" font-family="monospace" font-size="11" fill="#a8a6a0">${used}% used  ${fmtTokens(d.total)} / ${fmtTokens(d.max)}</text>` +
+    pie + legend + `</svg>`
+  )
 }
 
 const BW = 130
@@ -446,6 +620,20 @@ function retick($: EngineInterface, ms: number) {
   })
 }
 
+// The context breakdown, estimated locally (no request is sent).
+async function refreshDetail($: EngineInterface) {
+  try {
+    const u = await $.session.usage({ breakdown: 'summary' })
+    const b = u.context.breakdown
+    if (b) {
+      const d = detailOf(b)
+      await update($, detail, () => d)
+    }
+  } catch {
+    // no breakdown yet: the box says it is measuring
+  }
+}
+
 function stopTick() {
   timer?.cancel()
   timer = undefined
@@ -458,7 +646,11 @@ export const register: Register = on => {
     await update($, isCoding, () => false)
     stopTick()
     try {
-      const figures = limitsOf(await $.session.usage())
+      const fresh = limitsOf(await $.session.usage())
+      const figures =
+        fresh.five === null && fresh.week === null
+          ? remembered(await $.store.get('lastPlan'), await $.clock.now(), fresh.context) ?? fresh
+          : fresh
       await update($, limits, () => figures)
     } catch {
       // no reading yet: the bar waits for the first session.measure
@@ -476,7 +668,14 @@ export const register: Register = on => {
   })
 
   on('session.measure', async ($, e, next) => {
-    await update($, limits, () => limitsOf(e))
+    const fresh = limitsOf(e)
+    if (fresh.five !== null || fresh.week !== null) {
+      await $.store.set('lastPlan', fresh)
+      await update($, limits, () => fresh)
+    } else {
+      // no plan reading in this one: keep any remembered figures, refresh context
+      await update($, limits, old => ({ ...old, context: fresh.context }))
+    }
 
     return next(e)
   })
@@ -495,10 +694,12 @@ export const register: Register = on => {
     if (isMain(e)) {
       await update($, isCoding, () => false)
       stopTick()
+      if (await read($, isOpen)) await refreshDetail($)
     }
 
     return next(e)
   })
+
 
   on('command.run', { command: 'mascot' }, async $ => {
     const now = !(await read($, isHidden))
@@ -516,6 +717,7 @@ export const register: Register = on => {
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
     const Svg = 'Svg' in els ? els.Svg : undefined
+    const open = await read($, isOpen)
     const hidden = await read($, isHidden)
     const coding = e.props.isWorking || (await read($, isCoding))
     const f = await read($, frame)
@@ -530,6 +732,12 @@ export const register: Register = on => {
               : { label: 'context', percent: lim.context ?? 0 },
             ...(lim.week !== null && columns >= WEEKLY_COLUMNS ? [{ label: 'weekly', percent: lim.week }] : []),
           ]
+
+    const toggleOpen = async () => {
+      const willOpen = !open
+      await update($, isOpen, () => willOpen)
+      if (willOpen) await refreshDetail($)
+    }
 
     const setHidden = async (value: boolean) => {
       await update($, isHidden, () => value)
@@ -548,7 +756,7 @@ export const register: Register = on => {
       )
     }
 
-    return (
+    const row = (
       <Box
         key="mascot"
         flexDirection="row"
@@ -558,16 +766,18 @@ export const register: Register = on => {
       >
         <Box flexDirection="row" alignItems="center" gap={2}>
           {Svg ? (
-            <Svg
-              source={svg(f, coding)}
-              alt={
-                coding
-                  ? 'Claude Code mascot coding, wreathed in red neon flames and lightning'
-                  : 'Claude Code mascot, idle'
-              }
-              width={W}
-              height={H}
-            />
+            <Box key="mascot-hit" position="relative">
+              <Svg
+                source={svg(f, coding)}
+                alt={
+                  coding
+                    ? 'Claude Code mascot coding, wreathed in red neon flames and lightning'
+                    : 'Claude Code mascot, idle'
+                }
+                width={W}
+                height={H}
+              />
+            </Box>
           ) : (
             <Text color={coding ? '#ff3355' : BODY}>
               {coding ? '⚡🔥 ▐▛███▜▌ 🔥⚡' : '▐▛███▜▌'}
@@ -588,6 +798,9 @@ export const register: Register = on => {
         </Box>
         <Box flexDirection="row" alignItems="center" gap={1}>
           {Svg ? (
+            <Button key="details" label={open ? '▾' : '▴'} onPress={() => toggleOpen()} />
+          ) : null}
+          {Svg ? (
             <Svg
               source={status(coding)}
               isInteractive
@@ -598,6 +811,36 @@ export const register: Register = on => {
           ) : null}
           <Button key="hide" label="hide" onPress={() => setHidden(true)} />
         </Box>
+      </Box>
+    )
+
+    if (!open || !Svg) {
+      return row
+    }
+
+    // Expanded: plan usage and a context pie chart above the usual row.
+    const now = await $.clock.now()
+    const det = await read($, detail)
+    const side = columns >= 92
+    return (
+      <Box key="expanded" flexDirection="column" width="100%" gap={1}>
+        <Box flexDirection={side ? 'row' : 'column'} gap={2} justifyContent="center" alignItems="center">
+          <Svg
+            source={planPanel(lim, now)}
+            isInteractive
+            alt={`Plan usage: 5-hour ${lim.five === null ? 'no reading' : `${Math.round(lim.five)} percent`}, weekly ${lim.week === null ? 'no reading' : `${Math.round(lim.week)} percent`}`}
+            width={PLAN_W}
+            height={PANEL_H}
+          />
+          <Svg
+            source={contextPanel(det, lim.context)}
+            isInteractive
+            alt={`Context usage ${det ? Math.round((det.total / det.max) * 100) : Math.round(lim.context ?? 0)} percent`}
+            width={CTX_W}
+            height={PANEL_H}
+          />
+        </Box>
+        {row}
       </Box>
     )
   })
