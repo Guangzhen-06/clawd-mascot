@@ -320,9 +320,9 @@ function detailOf(b: {
 }
 
 // ------------------------------------------------------------- expanded box
-const PANEL_H = 210
+const PANEL_H = 150 // short enough that the panels and the usual row fit the band
 const PLAN_W = 300
-const CTX_W = 400
+const CTX_W = 380
 const SLICE = ['#4f8ef7', '#f2783a', '#14b88a', '#e8b221', '#ec4d9a', '#9b6cf2', '#3fc1d6', '#c7d34a']
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -349,7 +349,7 @@ function planPanel(lim: Limits, now: number): string {
     if (pct === null) {
       return (
         `<text x="16" y="${y}" font-family="monospace" font-size="11" fill="#a8a6a0">${label}</text>` +
-        `<text x="16" y="${y + 26}" font-family="monospace" font-size="11" fill="#6e6c66">no reading yet</text>`
+        `<text x="16" y="${y + 20}" font-family="monospace" font-size="11" fill="#6e6c66">no reading yet</text>`
       )
     }
     const p = Math.max(0, Math.min(100, pct))
@@ -358,10 +358,10 @@ function planPanel(lim: Limits, now: number): string {
     const hot = p >= 85
     return (
       `<text x="16" y="${y}" font-family="monospace" font-size="11" fill="#a8a6a0">${label}</text>` +
-      `<text x="${PLAN_W - 16}" y="${y + 2}" text-anchor="end" font-family="monospace" font-size="20" font-weight="bold" fill="${hot ? '#ff8a24' : '#f0efe9'}">${Math.round(p)}%</text>` +
-      `<rect x="16" y="${y + 12}" width="${bw}" height="8" rx="4" fill="#333331" stroke="#4a4a47" stroke-width="0.8"/>` +
-      (fw > 0 ? `<rect x="16" y="${y + 12}" width="${n1(fw)}" height="8" rx="4" fill="url(#pf${hot ? 'h' : 'n'})"/>` : '') +
-      `<text x="16" y="${y + 36}" font-family="monospace" font-size="10" fill="#7d7b75">${resetsIn(resets, now)}</text>`
+      `<text x="${PLAN_W - 16}" y="${y + 2}" text-anchor="end" font-family="monospace" font-size="17" font-weight="bold" fill="${hot ? '#ff8a24' : '#f0efe9'}">${Math.round(p)}%</text>` +
+      `<rect x="16" y="${y + 10}" width="${bw}" height="7" rx="3.5" fill="#333331" stroke="#4a4a47" stroke-width="0.8"/>` +
+      (fw > 0 ? `<rect x="16" y="${y + 10}" width="${n1(fw)}" height="7" rx="3.5" fill="url(#pf${hot ? 'h' : 'n'})"/>` : '') +
+      `<text x="16" y="${y + 31}" font-family="monospace" font-size="10" fill="#7d7b75">${resetsIn(resets, now)}</text>`
     )
   }
   return (
@@ -369,10 +369,10 @@ function planPanel(lim: Limits, now: number): string {
     `<defs><linearGradient id="pfn" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d97757"/><stop offset="1" stop-color="#ff9d6a"/></linearGradient>` +
     `<linearGradient id="pfh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e8590c"/><stop offset="1" stop-color="#ff8a24"/></linearGradient></defs>` +
     `<rect x="0.5" y="0.5" width="${PLAN_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
-    `<text x="16" y="26" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f0efe9">Plan usage</text>` +
-    (lim.isStale ? `<text x="${PLAN_W - 16}" y="26" text-anchor="end" font-family="monospace" font-size="10" fill="#6e6c66">last seen</text>` : '') +
-    block(62, '5-hour window', lim.five, lim.fiveResets) +
-    block(132, 'Weekly', lim.week, lim.weekResets) +
+    `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Plan usage</text>` +
+    (lim.isStale ? `<text x="${PLAN_W - 16}" y="22" text-anchor="end" font-family="monospace" font-size="10" fill="#6e6c66">last seen</text>` : '') +
+    block(50, '5-hour window', lim.five, lim.fiveResets) +
+    block(100, 'Weekly', lim.week, lim.weekResets) +
     `</svg>`
   )
 }
@@ -393,12 +393,12 @@ function slicePath(cx: number, cy: number, r: number, a0: number, a1: number): s
 function contextPanel(d: ContextDetail | null, percent: number | null): string {
   const head =
     `<rect x="0.5" y="0.5" width="${CTX_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
-    `<text x="16" y="26" font-family="sans-serif" font-size="14" font-weight="bold" fill="#f0efe9">Context</text>`
+    `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Context</text>`
   const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CTX_W} ${PANEL_H}" width="${CTX_W}" height="${PANEL_H}">`
   if (!d || d.max <= 0) {
     return (
       open + head +
-      `<text x="16" y="62" font-family="monospace" font-size="12" fill="#a8a6a0">${percent === null ? 'Measuring...' : `${Math.round(percent)}% used`}</text></svg>`
+      `<text x="16" y="52" font-family="monospace" font-size="12" fill="#a8a6a0">${percent === null ? 'Measuring...' : `${Math.round(percent)}% used`}</text></svg>`
     )
   }
   const used = Math.round((d.total / d.max) * 100)
@@ -408,9 +408,9 @@ function contextPanel(d: ContextDetail | null, percent: number | null): string {
     color: row.kind === 'free' ? '#3a3a38' : row.kind === 'buffer' ? '#55534e' : SLICE[colorAt++ % SLICE.length] ?? '#888',
   }))
   const sum = rows.reduce((a, row) => a + row.tokens, 0) || 1
-  const cx = 84
-  const cy = 118
-  const rad = 66
+  const cx = 68
+  const cy = 86
+  const rad = 50
   let a = 0
   let pie = ''
   for (const row of rows) {
@@ -419,15 +419,15 @@ function contextPanel(d: ContextDetail | null, percent: number | null): string {
     a += da
   }
   pie += `<circle cx="${cx}" cy="${cy}" r="${rad * 0.42}" fill="#262624"/>` +
-    `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="monospace" font-size="15" font-weight="bold" fill="#f0efe9">${used}%</text>`
+    `<text x="${cx}" y="${cy + 5}" text-anchor="middle" font-family="monospace" font-size="13" font-weight="bold" fill="#f0efe9">${used}%</text>`
   const shown = rows.slice(0, 8)
   const legend = shown
     .map((row, i) => {
-      const y = 58 + i * 18
-      const name = row.name.length > 20 ? `${row.name.slice(0, 19)}…` : row.name
+      const y = 48 + i * 13
+      const name = row.name.length > 22 ? `${row.name.slice(0, 21)}…` : row.name
       return (
-        `<rect x="172" y="${y - 9}" width="10" height="10" rx="2" fill="${row.color}"/>` +
-        `<text x="190" y="${y}" font-family="sans-serif" font-size="11" fill="#d6d4cc">${esc(name)}</text>` +
+        `<rect x="138" y="${y - 8}" width="9" height="9" rx="2" fill="${row.color}"/>` +
+        `<text x="153" y="${y}" font-family="sans-serif" font-size="10" fill="#d6d4cc">${esc(name)}</text>` +
         `<text x="${CTX_W - 62}" y="${y}" text-anchor="end" font-family="monospace" font-size="10" fill="#a8a6a0">${fmtTokens(row.tokens)}</text>` +
         `<text x="${CTX_W - 16}" y="${y}" text-anchor="end" font-family="monospace" font-size="10" fill="#a8a6a0">${((row.tokens / d.max) * 100).toFixed(1)}%</text>`
       )
@@ -435,7 +435,7 @@ function contextPanel(d: ContextDetail | null, percent: number | null): string {
     .join('')
   return (
     open + head +
-    `<text x="${CTX_W - 16}" y="26" text-anchor="end" font-family="monospace" font-size="11" fill="#a8a6a0">${used}% used  ${fmtTokens(d.total)} / ${fmtTokens(d.max)}</text>` +
+    `<text x="${CTX_W - 16}" y="22" text-anchor="end" font-family="monospace" font-size="11" fill="#a8a6a0">${used}% used  ${fmtTokens(d.total)} / ${fmtTokens(d.max)}</text>` +
     pie + legend + `</svg>`
   )
 }
