@@ -16,6 +16,7 @@ const limits = atom({ plugin: 'clawd-mascot', key: 'plan' } as const, {
 })
 const isOpen = atom({ plugin: 'clawd-mascot', key: 'isOpen' } as const, false)
 const isLeaving = atom({ plugin: 'clawd-mascot', key: 'isLeaving' } as const, false)
+const isAwake = atom({ plugin: 'clawd-mascot', key: 'isAwake' } as const, false)
 const detail = atom({ plugin: 'clawd-mascot', key: 'detail' } as const, null as ContextDetail | null)
 
 type ContextDetail = { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] }
@@ -429,43 +430,60 @@ function detailOf(b: {
   }
 }
 
-// ------------------------------------------------------------ peeking mascot
-// Hidden, the mascot hangs on to the top of the chat box: its head over the edge,
-// hands gripping it, blinking now and then. A click brings it back.
-const PEEK_W = 52
-const PEEK_CELLS_W = 7
-const PEEK_H = 16 // just the head and hands: the strip is as short as it can be
+// ------------------------------------------------------------ sleeping mascot
+// Hidden, the mascot naps where the door was: eyes shut, breathing slowly, Z's
+// floating up. With the pointer on it, it wakes, eyes open and blinking; a
+// click brings it back. Both pictures animate themselves (SMIL).
+const SLEEP_W = 80
+const SLEEP_CELLS_W = 11 // its click layer, in text cells (about 7-8px each)
+const SLEEP_ROWS = ['..XXXXXXX..', '..XXXXXXX..', 'XXXXXXXXXXX', '..XXXXXXX..', '..XXXXXXX..', '..X.X.X.X..', '..X.X.X.X..']
 
-function peekSvg(): string {
-  const P = 4
-  const x0 = (PEEK_W - 11 * P) / 2
-  const y0 = PEEK_H - 4 * P // the hands sit on the bottom edge
-  const rows = ['..XXXXXXX..', '..XEXXXEX..', 'XXXXXXXXXXX', 'X.........X']
-  let body = ''
+function sleepSvg(awake: boolean): string {
+  const px = 4 // the same pixel size as the mascot itself
+  const x0 = 2
+  const y0 = IH - 7 * px - 2 // feet on the band's floor
+  const body = pixels(SLEEP_ROWS, px, x0, y0, { X: BODY })
+  const eyeAt = (c: number) => [x0 + c * px, y0 + 1 * px] as const
   let eyes = ''
-  rows.forEach((row, y) =>
-    row.split('').forEach((c, x) => {
-      const rx = x0 + x * P
-      const ry = y0 + y * P
-      if (c === 'X') body += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="${BODY}"/>`
-      if (c === 'E') {
-        body += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="${BODY}"/>`
-        eyes += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="#1b1b1b"/>`
-      }
-    }),
-  )
-  const blink =
-    `<animate attributeName="height" calcMode="discrete" values="4;1;4" keyTimes="0;0.94;0.97" dur="4s" repeatCount="indefinite"/>` +
-    `<animate attributeName="y" calcMode="discrete" values="0;1.5;0" keyTimes="0;0.94;0.97" dur="4s" repeatCount="indefinite" additive="sum"/>`
+  for (const c of [3, 7]) {
+    const [ex, ey] = eyeAt(c)
+    eyes += awake
+      ? // open, blinking now and then
+        `<rect x="${ex}" y="${ey}" width="${px}" height="${px}" fill="#1b1b1b">` +
+        `<animate attributeName="height" calcMode="discrete" values="${px};1;${px}" keyTimes="0;0.9;0.95" dur="2.2s" repeatCount="indefinite"/>` +
+        `<animate attributeName="y" calcMode="discrete" values="${ey};${ey + 1};${ey}" keyTimes="0;0.9;0.95" dur="2.2s" repeatCount="indefinite"/></rect>`
+      : // shut: a little cup, ends up
+        `<rect x="${ex - 1}" y="${ey + 1}" width="1" height="2" fill="#1b1b1b"/>` +
+        `<rect x="${ex - 1}" y="${ey + 2}" width="${px + 2}" height="1" fill="#1b1b1b"/>` +
+        `<rect x="${ex + px}" y="${ey + 1}" width="1" height="2" fill="#1b1b1b"/>`
+  }
+  // breathing while asleep; a little start when it wakes
+  const motion = awake
+    ? `<animateTransform attributeName="transform" type="translate" values="0 0;0 -2;0 0" dur="0.3s" fill="freeze"/>`
+    : `<animateTransform attributeName="transform" type="translate" values="0 0;0 0.6;0 0" dur="3s" repeatCount="indefinite"/>`
+  // three grey pixel Z's drifting up and fading, one after another
+  let zs = ''
+  if (!awake) {
+    const Z = ['XXXXX', '...X.', '..X..', '.X...', 'XXXXX']
+    ;[0, 1, 2].forEach(i => {
+      const zx = x0 + 11 * px + 1 + i * 10
+      const zy = y0 - 6 - i * 6
+      zs +=
+        `<g opacity="0">${pixels(Z, 2, zx, zy, { X: '#8d8d8d' })}` +
+        `<animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.2;0.7;1" dur="2.4s" begin="${(i * 0.8).toFixed(1)}s" repeatCount="indefinite"/>` +
+        `<animateTransform attributeName="transform" type="translate" values="0 2;0 -4" dur="2.4s" begin="${(i * 0.8).toFixed(1)}s" repeatCount="indefinite"/></g>`
+    })
+  }
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PEEK_W} ${PEEK_H}" width="${PEEK_W}" height="${PEEK_H}" shape-rendering="crispEdges">` +
-    body +
-    eyes.replace(/\/>/g, `>${blink}</rect>`) +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SLEEP_W} ${IH}" width="${SLEEP_W}" height="${IH}" shape-rendering="crispEdges">` +
+    `<g>${motion}${body}${eyes}</g>` +
+    zs +
     `</svg>`
   )
 }
 
-const PEEK_SVG = peekSvg()
+const SLEEP_SVG = sleepSvg(false)
+const AWAKE_SVG = sleepSvg(true)
 
 // ------------------------------------------------------------ pixel buttons
 // The buttons are pixel art too, clicked through an invisible Client layer.
@@ -918,12 +936,19 @@ export const register: Register = on => {
 
   // A click on the peeking mascot (its invisible Client layer) shows it again.
   on('ui.message', async ($, e, next) => {
-    const data = e.data as { click?: unknown } | null
+    const data = e.data as { click?: unknown; hover?: unknown } | null
+    if (e.element === 'sleep-click' && data && typeof data.hover === 'boolean') {
+      // the pointer on the sleeping mascot wakes it; off, it nods off again
+      const awake = data.hover
+      await update($, isAwake, () => awake)
+      return next(e)
+    }
     if (!data || data.click !== true) {
       return next(e)
     }
-    if (e.element === 'peek-click') {
-      // the peeking mascot: bring it back
+    if (e.element === 'sleep-click') {
+      // the sleeping mascot: bring it back
+      await update($, isAwake, () => false)
       await update($, isHidden, () => false)
       await $.store.set('isHidden', false)
     } else if (e.element === 'more-click') {
@@ -978,14 +1003,14 @@ export const register: Register = on => {
             ...(lim.week !== null && columns >= WEEKLY_COLUMNS ? [{ label: 'weekly', percent: lim.week }] : []),
           ]
 
-    const clickable = (key: string, source: string, alt: string, picW: number, picH: number) =>
+    const clickable = (key: string, source: string, alt: string, picW: number, picH: number, cellsW = BTN_CELLS_W) =>
       Svg ? (
         <Box key={`${key}-box`} position="relative">
           {/* a plain image, not an interactive frame, so nothing under the click layer can take the click */}
           <Svg source={source} alt={alt} width={picW} height={picH} />
           {Client ? (
             <Box position="absolute" top={0} left={0}>
-              <Client key={key} module="./clicker.tsx" width={BTN_CELLS_W} height={BTN_CELLS_H} />
+              <Client key={key} module="./clicker.tsx" width={cellsW} height={BTN_CELLS_H} />
             </Box>
           ) : null}
         </Box>
@@ -1000,16 +1025,17 @@ export const register: Register = on => {
       if (!Svg) {
         return next(e)
       }
+      const awake = await read($, isAwake)
       return (
-        <Box key="peek-row" flexDirection="row" justifyContent="flex-end" alignItems="flex-end" width="100%" paddingRight={4} paddingTop={0} paddingBottom={0}>
-          <Box key="peek" position="relative">
-            <Svg source={PEEK_SVG} isInteractive alt="Mascot peeking over the chat box (click to show it)" width={PEEK_W} height={PEEK_H} />
-            {Client ? (
-              <Box position="absolute" top={0} left={0}>
-                <Client key="peek-click" module="./clicker.tsx" width={PEEK_CELLS_W} height={1} />
-              </Box>
-            ) : null}
-          </Box>
+        <Box key="sleep-row" flexDirection="row" justifyContent="flex-end" alignItems="center" width="100%">
+          {clickable(
+            'sleep-click',
+            awake ? AWAKE_SVG : SLEEP_SVG,
+            awake ? 'The mascot woke up (click to bring it back)' : 'The mascot is asleep (hover to wake it)',
+            SLEEP_W,
+            IH,
+            SLEEP_CELLS_W,
+          )}
         </Box>
       )
     }

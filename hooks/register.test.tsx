@@ -20,7 +20,7 @@ type Clicks = {
 const altsOf = async (ui: { findAll: (q: { type: 'Svg' }) => Promise<unknown[]> }) =>
   (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
 
-test('the door walks the mascot out, and the peeking head brings it back', async ($, on) => {
+test('the door walks the mascot out; it sleeps, wakes on hover, and comes back on a click', async ($, on) => {
   mock.store(on)
   const clock = mock.clock(on, { now: 0 })
   const idle = await $.ui.mount(band('desktop', false) as never)
@@ -35,11 +35,16 @@ test('the door walks the mascot out, and the peeking head brings it back', async
   // the door: the mascot walks out through it...
   await clicks.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'door-click' })
   expect(await altsOf(busy)).toContain('The mascot walks out through the door')
-  // ...and once the walk is over only its peeking head is left
+  // ...and once the walk is over it naps where the door was
   await clock.advance(2500)
-  expect(await altsOf(busy)).toEqual(['Mascot peeking over the chat box (click to show it)'])
-  // clicking the head brings the mascot back, door and all
-  await clicks.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'peek-click' })
+  expect(await altsOf(busy)).toEqual(['The mascot is asleep (hover to wake it)'])
+  // the pointer on it wakes it, off again it nods off
+  await clicks.pointer({ type: 'enter', x: 1, y: 0, in: 'sleep-click' } as never)
+  expect(await altsOf(busy)).toEqual(['The mascot woke up (click to bring it back)'])
+  await clicks.pointer({ type: 'leave', x: 1, y: 0, in: 'sleep-click' } as never)
+  expect(await altsOf(busy)).toEqual(['The mascot is asleep (hover to wake it)'])
+  // a click brings the mascot back, door and all
+  await clicks.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'sleep-click' })
   expect(await altsOf(busy)).toContain('Door: send the mascot out')
   await busy.unmount()
 })
