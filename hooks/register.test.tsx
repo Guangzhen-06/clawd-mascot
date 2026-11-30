@@ -15,7 +15,7 @@ const band = (surface: 'desktop' | 'terminal', isWorking: boolean) =>
   }) as const
 
 type Clicks = {
-  pointer: (e: { type: 'up'; x: number; y: number; button: 'left'; in?: string }) => Promise<void>
+  pointer: (e: { type: 'down'; x: number; y: number; button: 'left'; in?: string }) => Promise<void>
 }
 const altsOf = async (ui: { findAll: (q: { type: 'Svg' }) => Promise<unknown[]> }) =>
   (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
@@ -33,13 +33,13 @@ test('the door walks the mascot out, and the peeking head brings it back', async
   expect(await busy.find({ type: 'Button' })).toBeUndefined() // pixel pictures, not buttons
   const clicks = busy as unknown as Clicks
   // the door: the mascot walks out through it...
-  await clicks.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'door-click' })
+  await clicks.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'door-click' })
   expect(await altsOf(busy)).toContain('The mascot walks out through the door')
   // ...and once the walk is over only its peeking head is left
   await clock.advance(2500)
   expect(await altsOf(busy)).toEqual(['Mascot peeking over the chat box (click to show it)'])
   // clicking the head brings the mascot back, door and all
-  await clicks.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'peek-click' })
+  await clicks.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'peek-click' })
   expect(await altsOf(busy)).toContain('Door: send the mascot out')
   await busy.unmount()
 })
@@ -104,12 +104,12 @@ test('the pixel chevron opens the usage box, and again closes it', async ($, on)
     (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
 
   expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
-  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'more-click' })
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'more-click' })
   const opened = await alts()
   expect(opened.some(a => a.startsWith('Plan usage: 5-hour 13 percent, weekly 33 percent'))).toBe(true)
   expect(opened.some(a => a.startsWith('Context usage'))).toBe(true)
 
-  await ui.pointer({ type: 'up', x: 1, y: 0, button: 'left', in: 'more-click' })
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'more-click' })
   expect((await alts()).some(a => a.startsWith('Plan usage'))).toBe(false)
   await ui.unmount()
 })

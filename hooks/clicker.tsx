@@ -6,7 +6,8 @@ const Clicker: ClientModule<null, true> = (_props, surface) => {
   const { Box } = surface.elements
   if (surface.state === undefined) {
     surface.onPointer(e => {
-      if (e.type === 'up' && (e.button ?? 'left') === 'left') {
+      // on press, not release: a release can land off the picture and be lost
+      if (e.type === 'down' && (e.button ?? 'left') === 'left') {
         surface.post({ click: true })
       }
     })

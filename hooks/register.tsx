@@ -361,7 +361,7 @@ const PEEK_SVG = peekSvg()
 // The buttons are pixel art too, clicked through an invisible Client layer.
 const ICON = '#d6d4cc'
 const ICON_DARK = '#5f5e5a'
-const BTN_W = 30
+const BTN_W = 44 // square, the whole square clicks
 const BTN_H = IH
 
 function pixels(rows: string[], px: number, x0: number, y0: number, colours: Record<string, string>): string {
@@ -382,7 +382,7 @@ function chevronSvg(isDown: boolean): string {
   const px = 4
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
-    pixels(rows, px, (BTN_W - 5 * px) / 2, (BTN_H - 3 * px) / 2, { X: ICON }) +
+    pixels(rows, px, Math.round((BTN_W - 5 * px) / 2), Math.round((BTN_H - 3 * px) / 2), { X: ICON }) +
     `</svg>`
   )
 }
@@ -409,7 +409,7 @@ function doorSvg(): string {
   const px = 2
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
-    pixels(DOOR, px, (BTN_W - 11 * px) / 2, (BTN_H - 13 * px) / 2, { L: ICON, D: ICON_DARK, K: ICON }) +
+    pixels(DOOR, px, Math.round((BTN_W - 11 * px) / 2), Math.round((BTN_H - 13 * px) / 2), { L: ICON, D: ICON_DARK, K: ICON }) +
     `</svg>`
   )
 }
@@ -904,7 +904,7 @@ export const register: Register = on => {
         <Box key={`${key}-box`} position="relative">
           <Svg source={source} isInteractive alt={alt} width={picW} height={picH} />
           {Client ? (
-            <Box position="absolute" top={0} left={0} width="100%" height="100%">
+            <Box position="absolute" top={0} left={0} right={0} bottom={0}>
               <Client key={key} module="./clicker.tsx" width="100%" height="100%" />
             </Box>
           ) : null}
@@ -925,7 +925,7 @@ export const register: Register = on => {
           <Box key="peek" position="relative">
             <Svg source={PEEK_SVG} isInteractive alt="Mascot peeking over the chat box (click to show it)" width={PEEK_W} height={PEEK_H} />
             {Client ? (
-              <Box position="absolute" top={0} left={0} width="100%" height="100%">
+              <Box position="absolute" top={0} left={0} right={0} bottom={0}>
                 <Client key="peek-click" module="./clicker.tsx" width="100%" height="100%" />
               </Box>
             ) : null}
