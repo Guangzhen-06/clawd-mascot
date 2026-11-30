@@ -319,6 +319,43 @@ function detailOf(b: {
   }
 }
 
+// ------------------------------------------------------------ peeking mascot
+// Hidden, the mascot hangs on to the top of the chat box: its head over the edge,
+// hands gripping it, blinking now and then. A click brings it back.
+const PEEK_W = 52
+const PEEK_H = 26
+
+function peekSvg(): string {
+  const P = 4
+  const x0 = (PEEK_W - 11 * P) / 2
+  const y0 = PEEK_H - 4 * P - 2 // the hands reach the bottom edge
+  const rows = ['..XXXXXXX..', '..XEXXXEX..', 'XXXXXXXXXXX', 'X.........X']
+  let body = ''
+  let eyes = ''
+  rows.forEach((row, y) =>
+    row.split('').forEach((c, x) => {
+      const rx = x0 + x * P
+      const ry = y0 + y * P
+      if (c === 'X') body += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="${BODY}"/>`
+      if (c === 'E') {
+        body += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="${BODY}"/>`
+        eyes += `<rect x="${rx}" y="${ry}" width="${P}" height="${P}" fill="#1b1b1b"/>`
+      }
+    }),
+  )
+  const blink =
+    `<animate attributeName="height" calcMode="discrete" values="4;1;4" keyTimes="0;0.94;0.97" dur="4s" repeatCount="indefinite"/>` +
+    `<animate attributeName="y" calcMode="discrete" values="0;1.5;0" keyTimes="0;0.94;0.97" dur="4s" repeatCount="indefinite" additive="sum"/>`
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PEEK_W} ${PEEK_H}" width="${PEEK_W}" height="${PEEK_H}" shape-rendering="crispEdges">` +
+    body +
+    eyes.replace(/\/>/g, `>${blink}</rect>`) +
+    `</svg>`
+  )
+}
+
+const PEEK_SVG = peekSvg()
+
 // ------------------------------------------------------------- expanded box
 const PANEL_H = 150 // short enough that the panels and the usual row fit the band
 const PLAN_W = 300
@@ -661,7 +698,7 @@ export const register: Register = on => {
     }
     await $.command.register({
       name: 'mascot',
-      description: 'Hide or show the pixel mascot above the prompt',
+      description: 'Show or hide the pixel mascot above the prompt',
     })
 
     return next(e)
@@ -701,6 +738,17 @@ export const register: Register = on => {
   })
 
 
+  // A click on the peeking mascot (its invisible Client layer) shows it again.
+  on('ui.message', async ($, e, next) => {
+    const data = e.data as { click?: unknown } | null
+    if (e.element === 'peek-click' && data && data.click === true) {
+      await update($, isHidden, () => false)
+      await $.store.set('isHidden', false)
+    }
+
+    return next(e)
+  })
+
   on('command.run', { command: 'mascot' }, async $ => {
     const now = !(await read($, isHidden))
     await update($, isHidden, () => now)
@@ -717,6 +765,7 @@ export const register: Register = on => {
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
     const Svg = 'Svg' in els ? els.Svg : undefined
+    const Client = 'Client' in els ? els.Client : undefined
     const open = await read($, isOpen)
     const hidden = await read($, isHidden)
     const coding = e.props.isWorking || (await read($, isCoding))
@@ -745,13 +794,19 @@ export const register: Register = on => {
     }
 
     if (hidden) {
+      if (!Svg) {
+        return next(e)
+      }
       return (
-        <Box>
-          <Button
-            key="show"
-            label="Show mascot"
-            onPress={() => setHidden(false)}
-          />
+        <Box key="peek-row" flexDirection="row" justifyContent="flex-end" width="100%" paddingRight={4}>
+          <Box key="peek" position="relative">
+            <Svg source={PEEK_SVG} isInteractive alt="Mascot peeking over the chat box (click to show it)" width={PEEK_W} height={PEEK_H} />
+            {Client ? (
+              <Box position="absolute" top={0} left={0} width="100%" height="100%">
+                <Client key="peek-click" module="./clicker.tsx" width="100%" height="100%" />
+              </Box>
+            ) : null}
+          </Box>
         </Box>
       )
     }

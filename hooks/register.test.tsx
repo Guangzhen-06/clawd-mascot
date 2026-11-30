@@ -24,9 +24,12 @@ test('desktop draws the mascot and a working toggle', async ($, on) => {
   const busy = await $.ui.mount(band('desktop', true) as never)
   expect(await busy.find({ type: 'Svg' })).toBeDefined()
   await busy.press({ key: 'hide' })
-  expect(await busy.find({ key: 'show' })).toBeDefined()
-  expect(await busy.find({ type: 'Svg' })).toBeUndefined()
-  await busy.press({ key: 'show' })
+  // hidden: only the small peeking mascot is left, no buttons
+  const peek = (await busy.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
+  expect(peek).toEqual(['Mascot peeking over the chat box (click to show it)'])
+  expect(await busy.find({ type: 'Button' })).toBeUndefined()
+  // clicking it brings the mascot back
+  await (busy as unknown as { pointer: (e: { type: 'up'; x: number; y: number; button: 'left' }) => Promise<void> }).pointer({ type: 'up', x: 1, y: 0, button: 'left' })
   expect(await busy.find({ key: 'hide' })).toBeDefined()
   await busy.unmount()
 })
