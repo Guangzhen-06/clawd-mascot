@@ -15,6 +15,9 @@ declare module 'claude-code' {
         weekResets: string | null
         isStale: boolean
       }
+      page: number
+      steps: { content: string; status: string }[]
+      running: string | null
       detail: { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] } | null
     }
   }

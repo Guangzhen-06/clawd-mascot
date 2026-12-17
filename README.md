@@ -6,6 +6,7 @@ Claude Code's pixel mascot, living in a strip just above the prompt box:
 - **While Claude works:** green Matrix rain behind it, red lightning from above with an ERROR glitch on each strike, and the mascot typing with glowing eyes.
 - **Usage:** a 5-hour usage bar and a weekly usage bar (the weekly one folds away in a narrow window).
 - **Usage details:** the pixel ^ button opens a box with your 5-hour and weekly usage (and when they reset) and a pie chart of what fills the context window.
+- **Task page:** two pixel arrows beside the usage box switch it to a page with the task name, a progress bar with its percentage, the steps and what is running right now. It follows Claude's task plan, so the percentage is completed steps out of total steps.
 - **Hide / show:** click the pixel door and the mascot walks out through it, then naps where the door was. Hover over it to wake it; click it (or type `/mascot`) to bring it back.
 
 ## Install

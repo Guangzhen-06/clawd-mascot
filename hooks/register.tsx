@@ -19,7 +19,13 @@ const isLeaving = atom({ plugin: 'clawd-mascot', key: 'isLeaving' } as const, fa
 const isAwake = atom({ plugin: 'clawd-mascot', key: 'isAwake' } as const, false)
 const detail = atom({ plugin: 'clawd-mascot', key: 'detail' } as const, null as ContextDetail | null)
 
+// The expanded box has two pages: 0 = the task and its progress, 1 = plan usage and context.
+const page = atom({ plugin: 'clawd-mascot', key: 'page' } as const, 1)
+const steps = atom({ plugin: 'clawd-mascot', key: 'steps' } as const, [] as TaskStep[])
+const running = atom({ plugin: 'clawd-mascot', key: 'running' } as const, null as string | null)
+
 type ContextDetail = { total: number; max: number; rows: { name: string; tokens: number; kind: string }[] }
+type TaskStep = { content: string; status: string }
 
 // ---------------------------------------------------------------- geometry
 // One canvas size for idle and coding, so the band never changes height.
@@ -712,6 +718,89 @@ function contextPanel(d: ContextDetail | null, percent: number | null): string {
   )
 }
 
+// ----------------------------------------------------------------- task page
+// Pixel arrows that switch between the expanded box's pages.
+// Same pixel chevron as the expand button (same colour, same 4px pixels), turned sideways.
+function arrowSvg(isRight: boolean): string {
+  const left = ['..X', '.X.', 'X..', '.X.', '..X']
+  const rows = isRight ? left.map(r => r.split('').reverse().join('')) : left
+  const px = 4
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
+    pixels(rows, px, Math.round((BTN_W - 3 * px) / 2), Math.round((BTN_H - 5 * px) / 2), { X: ICON }) +
+    `</svg>`
+  )
+}
+
+// Fold one update_plan call (a new list, or advance / done / start) into the steps.
+function applyPlan(list: TaskStep[], i: Record<string, unknown>): TaskStep[] {
+  let out = list
+  if (Array.isArray(i.items)) {
+    out = (i.items as TaskStep[]).map(s => ({ content: String(s.content), status: String(s.status) }))
+  }
+  if (i.advance === true) {
+    const cur = out.findIndex(s => s.status === 'in_progress')
+    out = out.map((s, k) => (k === cur ? { ...s, status: 'completed' } : s))
+    const next = out.findIndex(s => s.status === 'pending')
+    out = out.map((s, k) => (k === next ? { ...s, status: 'in_progress' } : s))
+  }
+  if (Array.isArray(i.done)) {
+    const idx = (i.done as number[]).map(n => n - 1)
+    out = out.map((s, k) => (idx.includes(k) ? { ...s, status: 'completed' } : s))
+  }
+  if (typeof i.start === 'number') {
+    out = out.map((s, k) => (k === (i.start as number) - 1 ? { ...s, status: 'in_progress' } : s))
+  }
+  return out
+}
+
+const cut = (t: string, n: number) => (t.length > n ? `${t.slice(0, Math.max(1, n - 1))}…` : t)
+
+// The task as a name, one progress bar with its percentage, and the steps.
+function taskPanel(list: TaskStep[], now: string | null, width: number): string {
+  const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${PANEL_H}" width="${width}" height="${PANEL_H}">`
+  const chars = Math.floor((width - 40) / 6.2)
+  const head =
+    `<defs><linearGradient id="tfn" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d97757"/><stop offset="1" stop-color="#ff9d6a"/></linearGradient></defs>` +
+    `<rect x="0.5" y="0.5" width="${width - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>`
+  if (list.length === 0) {
+    return (
+      open + head +
+      `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Task</text>` +
+      `<text x="16" y="52" font-family="monospace" font-size="12" fill="#a8a6a0">No task running.</text></svg>`
+    )
+  }
+  const done = list.filter(s => s.status === 'completed').length
+  const pct = Math.round((done / list.length) * 100)
+  const cur = list.findIndex(s => s.status === 'in_progress')
+  const name = cur >= 0 ? list[cur]!.content : done === list.length ? 'All done' : 'Waiting'
+  const bw = width - 32 - 70
+  const fw = pct > 0 ? Math.max(8, (bw * pct) / 100) : 0
+  const focus = cur >= 0 ? cur : Math.min(done, list.length - 1)
+  const start = Math.max(0, Math.min(focus - 1, list.length - 4))
+  const rows = list.slice(start, start + 4).map((s, i) => {
+    const y = 84 + i * 14
+    const mark = s.status === 'completed' ? '✓' : s.status === 'in_progress' ? '▶' : '○'
+    const fill = s.status === 'completed' ? '#7bd88f' : s.status === 'in_progress' ? '#ff9d6a' : '#6e6c66'
+    const text = s.status === 'completed' ? '#8a8882' : s.status === 'in_progress' ? '#f0efe9' : '#a8a6a0'
+    return (
+      `<text x="16" y="${y}" font-family="monospace" font-size="10" fill="${fill}">${mark}</text>` +
+      `<text x="30" y="${y}" font-family="sans-serif" font-size="11" fill="${text}">${esc(cut(s.content, chars))}</text>`
+    )
+  })
+  return (
+    open + head +
+    `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Task: ${esc(cut(name, chars - 8))}</text>` +
+    `<text x="${width - 16}" y="24" text-anchor="end" font-family="monospace" font-size="10" fill="#7d7b75">${done}/${list.length} steps</text>` +
+    `<rect x="16" y="40" width="${bw}" height="12" rx="6" fill="#333331" stroke="#4a4a47" stroke-width="0.8"/>` +
+    (fw > 0 ? `<rect x="16" y="40" width="${n1(fw)}" height="12" rx="6" fill="url(#tfn)"/>` : '') +
+    `<text x="${width - 16}" y="53" text-anchor="end" font-family="monospace" font-size="20" font-weight="bold" fill="#f0efe9">${pct}%</text>` +
+    rows.join('') +
+    (now ? `<text x="16" y="144" font-family="monospace" font-size="10" fill="#7d7b75">running: ${esc(cut(now, chars - 9))}</text>` : '') +
+    `</svg>`
+  )
+}
+
 const BW = 130
 // The bars give way before they would overlap the status (widths in code-font
 // columns, about 8px each): the mascot, one bar, the status and the button need
@@ -956,6 +1045,9 @@ export const register: Register = on => {
       const willOpen = !(await read($, isOpen))
       await update($, isOpen, () => willOpen)
       if (willOpen) await refreshDetail($)
+    } else if (e.element === 'prev-click' || e.element === 'next-click') {
+      // the orange arrows: switch between the task page and the usage page
+      await update($, page, p => (p === 0 ? 1 : 0))
     } else if (e.element === 'door-click' && !(await read($, isLeaving))) {
       // the door: the mascot walks out, then only its peeking head is left
       await update($, isOpen, () => false)
@@ -969,6 +1061,28 @@ export const register: Register = on => {
 
     return next(e)
   })
+
+  // Follow the task: the plan tool's calls give the steps; any other tool call
+  // is what is running right now.
+  const active = new Map<string, string>()
+  on('tool.call', async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    if (e.tool === 'mcp__ccd_turn__update_plan') {
+      await update($, steps, list => applyPlan(list, input))
+      return next(e)
+    }
+    const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined)
+    const what = text(input.description) ?? text(input.command) ?? text(input.file_path) ?? text(input.pattern)
+    const name = e.tool.replace(/^mcp__/, '').replace(/__/g, ' / ')
+    active.set(e.tool_use_id, (what ? `${name}: ${what}` : name).replace(/\s+/g, ' ').slice(0, 90))
+    await update($, running, () => [...active.values()].pop() ?? null)
+    try {
+      return await next(e)
+    } finally {
+      active.delete(e.tool_use_id)
+      await update($, running, () => [...active.values()].pop() ?? null)
+    }
+  }).catch(($, e, next) => next(e)) // never let the progress display block a tool call
 
   on('command.run', { command: 'mascot' }, async $ => {
     const now = !(await read($, isHidden))
@@ -1109,24 +1223,43 @@ export const register: Register = on => {
     // Expanded: plan usage and a context pie chart above the usual row.
     const now = await $.clock.now()
     const det = await read($, detail)
-    const side = columns >= 92
+    const side = columns >= 110 // the arrows take room either side of the two panels
+    const onTask = (await read($, page)) === 0
+    const list = await read($, steps)
+    const doing = await read($, running)
+    const doneCount = list.filter(s => s.status === 'completed').length
+    const taskW = side ? PLAN_W + CTX_W + 16 : CTX_W
     return (
       <Box key="expanded" flexDirection="column" width="100%" gap={1}>
-        <Box flexDirection={side ? 'row' : 'column'} gap={2} justifyContent="center" alignItems="center">
-          <Svg
-            source={planPanel(lim, now)}
-            isInteractive
-            alt={`Plan usage: 5-hour ${lim.five === null ? 'no reading' : `${Math.round(lim.five)} percent`}, weekly ${lim.week === null ? 'no reading' : `${Math.round(lim.week)} percent`}`}
-            width={PLAN_W}
-            height={PANEL_H}
-          />
-          <Svg
-            source={contextPanel(det, lim.context)}
-            isInteractive
-            alt={`Context usage ${det ? Math.round((det.total / det.max) * 100) : Math.round(lim.context ?? 0)} percent`}
-            width={CTX_W}
-            height={PANEL_H}
-          />
+        <Box flexDirection="row" gap={1} justifyContent="center" alignItems="center">
+          {clickable('prev-click', arrowSvg(false), 'Previous page', BTN_W, BTN_H)}
+          {onTask ? (
+            <Svg
+              source={taskPanel(list, doing, taskW)}
+              isInteractive
+              alt={list.length === 0 ? 'No task running' : `Task progress: ${doneCount} of ${list.length} steps done`}
+              width={taskW}
+              height={PANEL_H}
+            />
+          ) : (
+            <Box flexDirection={side ? 'row' : 'column'} gap={2} justifyContent="center" alignItems="center">
+              <Svg
+                source={planPanel(lim, now)}
+                isInteractive
+                alt={`Plan usage: 5-hour ${lim.five === null ? 'no reading' : `${Math.round(lim.five)} percent`}, weekly ${lim.week === null ? 'no reading' : `${Math.round(lim.week)} percent`}`}
+                width={PLAN_W}
+                height={PANEL_H}
+              />
+              <Svg
+                source={contextPanel(det, lim.context)}
+                isInteractive
+                alt={`Context usage ${det ? Math.round((det.total / det.max) * 100) : Math.round(lim.context ?? 0)} percent`}
+                width={CTX_W}
+                height={PANEL_H}
+              />
+            </Box>
+          )}
+          {clickable('next-click', arrowSvg(true), 'Next page', BTN_W, BTN_H)}
         </Box>
         {row}
       </Box>

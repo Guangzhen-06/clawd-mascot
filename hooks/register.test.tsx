@@ -119,6 +119,32 @@ test('the pixel chevron opens the usage box, and again closes it', async ($, on)
   await ui.unmount()
 })
 
+test('the orange arrows switch the open box between usage and the task page', async ($, on) => {
+  mock.store(on)
+  mock.clock(on, { now: Date.parse('2026-11-30T12:00:00Z') })
+  const wide = { ...band('desktop', false), props: { ...band('desktop', false).props, bodyColumns: 120 } } as never
+  type Drawing = {
+    pointer: Clicks['pointer']
+    findAll: (q: { type: 'Svg' }) => Promise<unknown[]>
+    unmount: () => Promise<void>
+  }
+  const ui = (await $.ui.mount(wide)) as unknown as Drawing
+  const alts = async () =>
+    (await ui.findAll({ type: 'Svg' })).map(el => String((el as { props?: { alt?: string } }).props?.alt))
+
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'more-click' })
+  expect((await alts()).some(a => a.startsWith('Context usage'))).toBe(true)
+  // an arrow turns to the task page, which says so when no plan has been seen
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'prev-click' })
+  const task = await alts()
+  expect(task).toContain('No task running')
+  expect(task.some(a => a.startsWith('Context usage'))).toBe(false)
+  // and the other arrow turns back
+  await ui.pointer({ type: 'down', x: 1, y: 0, button: 'left', in: 'next-click' })
+  expect((await alts()).some(a => a.startsWith('Context usage'))).toBe(true)
+  await ui.unmount()
+})
+
 test('terminal falls back to text art', async $ => {
   const ui = await $.ui.mount(band('terminal', true) as never)
   expect(await ui.find({ key: 'hide' })).toBeDefined()
