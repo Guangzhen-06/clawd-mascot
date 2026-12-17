@@ -599,8 +599,8 @@ const BLANK_MASCOT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} 
 
 // ------------------------------------------------------------- expanded box
 const PANEL_H = 150 // short enough that the panels and the usual row fit the band
-const PLAN_W = 300
-const CTX_W = 380
+const PLAN_W = 262
+const CTX_W = 340
 const SLICE = ['#4f8ef7', '#f2783a', '#14b88a', '#e8b221', '#ec4d9a', '#9b6cf2', '#3fc1d6', '#c7d34a']
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -646,7 +646,7 @@ function planPanel(lim: Limits, now: number): string {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${PLAN_W} ${PANEL_H}" width="${PLAN_W}" height="${PANEL_H}">` +
     `<defs><linearGradient id="pfn" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d97757"/><stop offset="1" stop-color="#ff9d6a"/></linearGradient>` +
     `<linearGradient id="pfh" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#e8590c"/><stop offset="1" stop-color="#ff8a24"/></linearGradient></defs>` +
-    `<rect x="0.5" y="0.5" width="${PLAN_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
+    `<rect x="0.5" y="0.5" width="${PLAN_W - 1}" height="${PANEL_H - 1}" rx="0" fill="#262624" stroke="#3a3a37"/>` +
     `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Plan usage</text>` +
     (lim.isStale ? `<text x="${PLAN_W - 16}" y="22" text-anchor="end" font-family="monospace" font-size="10" fill="#6e6c66">last seen</text>` : '') +
     block(50, '5-hour window', lim.five, lim.fiveResets) +
@@ -670,7 +670,7 @@ function slicePath(cx: number, cy: number, r: number, a0: number, a1: number): s
 // The context window as a pie chart, with a legend of what fills it.
 function contextPanel(d: ContextDetail | null, percent: number | null): string {
   const head =
-    `<rect x="0.5" y="0.5" width="${CTX_W - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>` +
+    `<rect x="0.5" y="0.5" width="${CTX_W - 1}" height="${PANEL_H - 1}" rx="0" fill="#262624" stroke="#3a3a37"/>` +
     `<text x="16" y="22" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f0efe9">Context</text>`
   const open = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CTX_W} ${PANEL_H}" width="${CTX_W}" height="${PANEL_H}">`
   if (!d || d.max <= 0) {
@@ -720,14 +720,15 @@ function contextPanel(d: ContextDetail | null, percent: number | null): string {
 
 // ----------------------------------------------------------------- task page
 // Pixel arrows that switch between the expanded box's pages.
-// Same pixel chevron as the expand button (same colour, same 4px pixels), turned sideways.
+// The expand button's pixel chevron (same 4px pixels), turned sideways, in orange.
+const ARROW = '#ff6a1f'
 function arrowSvg(isRight: boolean): string {
   const left = ['..X', '.X.', 'X..', '.X.', '..X']
   const rows = isRight ? left.map(r => r.split('').reverse().join('')) : left
   const px = 4
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${BTN_W} ${BTN_H}" width="${BTN_W}" height="${BTN_H}" shape-rendering="crispEdges">` +
-    pixels(rows, px, Math.round((BTN_W - 3 * px) / 2), Math.round((BTN_H - 5 * px) / 2), { X: ICON }) +
+    pixels(rows, px, Math.round((BTN_W - 3 * px) / 2), Math.round((BTN_H - 5 * px) / 2), { X: ARROW }) +
     `</svg>`
   )
 }
@@ -762,7 +763,7 @@ function taskPanel(list: TaskStep[], now: string | null, width: number): string 
   const chars = Math.floor((width - 40) / 6.2)
   const head =
     `<defs><linearGradient id="tfn" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#d97757"/><stop offset="1" stop-color="#ff9d6a"/></linearGradient></defs>` +
-    `<rect x="0.5" y="0.5" width="${width - 1}" height="${PANEL_H - 1}" rx="10" fill="#262624" stroke="#3a3a37"/>`
+    `<rect x="0.5" y="0.5" width="${width - 1}" height="${PANEL_H - 1}" rx="0" fill="#262624" stroke="#3a3a37"/>`
   if (list.length === 0) {
     return (
       open + head +
@@ -1223,7 +1224,7 @@ export const register: Register = on => {
     // Expanded: plan usage and a context pie chart above the usual row.
     const now = await $.clock.now()
     const det = await read($, detail)
-    const side = columns >= 110 // the arrows take room either side of the two panels
+    const side = columns >= 92 // panels side by side, the arrows beside them
     const onTask = (await read($, page)) === 0
     const list = await read($, steps)
     const doing = await read($, running)
